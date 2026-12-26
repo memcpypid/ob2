@@ -1,0 +1,63 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing, linting & type checking caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Packaging & PyInstaller build outputs
+build/
+dist/
+*.egg-info/
+*.egg
+*.manifest
+*.whl
+wheels/
+
+# Runtime data, logs, settings & local databases
+data/*
+!data/.gitkeep
+*.log
+*.log.*
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+elm327_log.*
+elm327_comm_log.*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# IDE & editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+

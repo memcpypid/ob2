@@ -1,0 +1,316 @@
+"""Main desktop window coordinating navigation, worker QThread, and themes."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from obdscanner import __app_name__, __version__
+from obdscanner.adapter.base import AdapterInfo, ConnectionState, RawExchange, VoltageStatus
+from obdscanner.config import AppConfig, save_config
+from obdscanner.core.session_manager import SessionManager
+from obdscanner.gui.about import AboutPage
+from obdscanner.gui.connection import ConnectionPage
+from obdscanner.gui.dashboard import DashboardPage
+from obdscanner.gui.log_viewer import LogViewerPage
+from obdscanner.gui.settings import SettingsPage
+from obdscanner.gui.terminal import TerminalPage
+from obdscanner.gui.themes.theme_manager import get_stylesheet
+from obdscanner.gui.widgets.status_widgets import StatusBadge
+from obdscanner.gui.workers.adapter_worker import AdapterWorker
+from obdscanner.utils.exceptions import ConfigurationError
+
+
+class MainWindow(QMainWindow):
+    """Primary responsive desktop shell for Universal OBD2 Scanner."""
+
+    _sig_connect = Signal(str, int, object, object)
+    _sig_reinit = Signal(object)
+    _sig_disconnect = Signal()
+    _sig_detect = Signal(list)
+    _sig_send_cmd = Signal(str, float)
+
+    def __init__(self, config: AppConfig | None = None) -> None:
+        super().__init__()
+        self._config = config or AppConfig()
+        self._session = SessionManager()
+        self._session.comm_log.set_max_entries(self._config.ui.max_log_entries)
+        self._current_state = ConnectionState.DISCONNECTED
+        self._busy = False
+
+        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 1")
+        self.resize(1180, 740)
+        self.setMinimumSize(900, 600)
+
+        self._setup_ui()
+        self._setup_worker()
+        self.apply_theme(self._config.ui.theme)
+
+    def _setup_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Left sidebar navigation
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(215)
+        side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(12, 16, 12, 14)
+        side_layout.setSpacing(4)
+
+        lbl_title = QLabel("Universal OBD2")
+        lbl_title.setObjectName("AppTitle")
+        lbl_sub = QLabel(f"ELM327 Scanner • v{__version__}")
+        lbl_sub.setObjectName("AppSubtitle")
+        side_layout.addWidget(lbl_title)
+        side_layout.addWidget(lbl_sub)
+        side_layout.addSpacing(14)
+
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        self._nav_buttons: dict[str, QPushButton] = {}
+        self._page_indices: dict[str, int] = {}
+
+        nav_items = [
+            ("dashboard", "Dashboard"),
+            ("connection", "Connect Adapter"),
+            ("terminal", "AT Terminal"),
+            ("logs", "Comm Logs"),
+            ("settings", "Settings"),
+            ("about", "About"),
+        ]
+        for key, label in nav_items:
+            btn = QPushButton(label)
+            btn.setObjectName("NavButton")
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _checked=False, k=key: self.navigate_to(k))
+            self._nav_group.addButton(btn)
+            self._nav_buttons[key] = btn
+            side_layout.addWidget(btn)
+
+        side_layout.addStretch(1)
+        self.btn_theme_toggle = QPushButton("Switch Theme")
+        self.btn_theme_toggle.clicked.connect(self._toggle_theme)
+        side_layout.addWidget(self.btn_theme_toggle)
+
+        root.addWidget(sidebar)
+
+        # Right column: top bar + stacked pages
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+
+        topbar = QFrame()
+        topbar.setObjectName("TopBar")
+        topbar.setFixedHeight(48)
+        top_layout = QHBoxLayout(topbar)
+        top_layout.setContentsMargins(18, 0, 18, 0)
+        top_layout.setSpacing(10)
+
+        self.badge_adapter = StatusBadge("Adapter: Disconnected", "neutral")
+        self.badge_protocol = StatusBadge("Protocol: —", "neutral")
+        self.badge_voltage = StatusBadge("Voltage: —", "neutral")
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setFixedWidth(130)
+        self.progress.setVisible(False)
+
+        top_layout.addWidget(self.badge_adapter)
+        top_layout.addWidget(self.badge_protocol)
+        top_layout.addWidget(self.badge_voltage)
+        top_layout.addStretch(1)
+        top_layout.addWidget(self.progress)
+        right.addWidget(topbar)
+
+        # Pages stack
+        self.stack = QStackedWidget()
+        self.dashboard_page = DashboardPage()
+        self.connection_page = ConnectionPage(self._config)
+        self.terminal_page = TerminalPage(self._session.comm_log)
+        self.logs_page = LogViewerPage(self._session.comm_log)
+        self.settings_page = SettingsPage(self._config)
+        self.about_page = AboutPage()
+
+        pages = [
+            ("dashboard", self.dashboard_page),
+            ("connection", self.connection_page),
+            ("terminal", self.terminal_page),
+            ("logs", self.logs_page),
+            ("settings", self.settings_page),
+            ("about", self.about_page),
+        ]
+        for key, widget in pages:
+            idx = self.stack.addWidget(widget)
+            self._page_indices[key] = idx
+
+        right.addWidget(self.stack, 1)
+        root.addLayout(right, 1)
+
+        # Wire page signals
+        self.dashboard_page.navigate_requested.connect(self.navigate_to)
+        self.connection_page.connect_clicked.connect(self._request_connect)
+        self.connection_page.disconnect_clicked.connect(self._sig_disconnect.emit)
+        self.connection_page.reinit_clicked.connect(
+            lambda: self._sig_reinit.emit(self._config.elm327)
+        )
+        self.connection_page.detect_clicked.connect(
+            lambda: self._sig_detect.emit(list(self._config.serial.auto_detect_baudrates))
+        )
+        self.terminal_page.send_command_requested.connect(
+            lambda cmd: self._sig_send_cmd.emit(cmd, 0.0)
+        )
+        self.settings_page.settings_saved.connect(self._on_settings_saved)
+        self.settings_page.theme_changed.connect(self.apply_theme)
+
+        self.statusBar().showMessage("Ready — Phase 1 (ELM327 Communication Foundation)")
+        self.navigate_to("dashboard")
+
+    def _setup_worker(self) -> None:
+        self._worker_thread = QThread(self)
+        self._worker = AdapterWorker(self._session)
+        self._worker.moveToThread(self._worker_thread)
+
+        # Outgoing commands (queued across threads)
+        self._sig_connect.connect(self._worker.connect_and_initialize)
+        self._sig_reinit.connect(self._worker.reinitialize)
+        self._sig_disconnect.connect(self._worker.disconnect_adapter)
+        self._sig_detect.connect(self._worker.detect_adapters)
+        self._sig_send_cmd.connect(self._worker.send_at_command)
+
+        # Incoming updates
+        self._worker.state_changed.connect(self._on_state_changed)
+        self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
+        self._worker.exchange_recorded.connect(self._on_exchange_recorded)
+        self._worker.detection_progress.connect(self.connection_page.show_detection_progress)
+        self._worker.detection_completed.connect(self.connection_page.show_detection_results)
+        self._worker.busy_changed.connect(self._on_busy_changed)
+        self._worker.error_occurred.connect(self._on_error)
+
+        self._worker_thread.start()
+
+    def navigate_to(self, key: str) -> None:
+        if key not in self._page_indices:
+            return
+        self.stack.setCurrentIndex(self._page_indices[key])
+        self._nav_buttons[key].setChecked(True)
+        if key == "logs":
+            self.logs_page.refresh()
+
+    def apply_theme(self, theme: str) -> None:
+        self._config.ui.theme = "light" if theme == "light" else "dark"
+        self.setStyleSheet(get_stylesheet(self._config.ui.theme))
+        next_label = "Light Theme" if self._config.ui.theme == "dark" else "Dark Theme"
+        self.btn_theme_toggle.setText(f"Switch to {next_label}")
+
+    def _toggle_theme(self) -> None:
+        new_theme = "light" if self._config.ui.theme == "dark" else "dark"
+        self.apply_theme(new_theme)
+        self.settings_page.theme_combo.blockSignals(True)
+        self.settings_page.theme_combo.setCurrentIndex(0 if new_theme == "dark" else 1)
+        self.settings_page.theme_combo.blockSignals(False)
+
+    def _request_connect(self, port: str, baudrate: int) -> None:
+        self._config.serial.last_port = port
+        self._config.serial.baudrate = baudrate
+        self._try_save_config()
+        self._sig_connect.emit(port, baudrate, self._config.serial, self._config.elm327)
+
+    def _on_state_changed(self, state: ConnectionState, detail: str) -> None:
+        self._current_state = state
+        variant_map = {
+            ConnectionState.DISCONNECTED: "neutral",
+            ConnectionState.CONNECTING: "info",
+            ConnectionState.INITIALIZING: "info",
+            ConnectionState.CONNECTED: "ok",
+            ConnectionState.ERROR: "error",
+        }
+        self.badge_adapter.set_status(
+            f"Adapter: {state.value.replace('_', ' ').title()}",
+            variant_map.get(state, "neutral"),
+        )
+        self.dashboard_page.update_state(state, detail)
+        self.connection_page.set_connection_state(state, self._busy)
+        self.terminal_page.set_connected(state == ConnectionState.CONNECTED, self._busy)
+        if state != ConnectionState.CONNECTED:
+            self.badge_protocol.set_status("Protocol: —", "neutral")
+            self.badge_voltage.set_status("Voltage: —", "neutral")
+        self.statusBar().showMessage(detail)
+
+    def _on_adapter_info_updated(self, info: AdapterInfo | None) -> None:
+        self.dashboard_page.update_adapter_info(info)
+        self.connection_page.update_adapter_info(info)
+        if info is None:
+            return
+        if info.protocol is not None:
+            self.badge_protocol.set_status(f"Protocol: {info.protocol.name}", "info")
+        if info.voltage is not None:
+            v_str = (
+                f"{info.voltage.volts:.1f}V"
+                if info.voltage.volts is not None
+                else (info.voltage.raw_text or "—")
+            )
+            if info.voltage.status == VoltageStatus.NEEDS_VERIFICATION:
+                self.badge_voltage.set_status(f"Voltage: {v_str} (Verify)", "warning")
+            elif info.voltage.status in (VoltageStatus.LOW, VoltageStatus.HIGH):
+                self.badge_voltage.set_status(f"Voltage: {v_str}", "warning")
+            elif info.voltage.status in (
+                VoltageStatus.NORMAL_ENGINE_OFF,
+                VoltageStatus.NORMAL_CHARGING,
+            ):
+                self.badge_voltage.set_status(f"Voltage: {v_str}", "ok")
+            else:
+                self.badge_voltage.set_status(f"Voltage: {v_str}", "neutral")
+
+    def _on_exchange_recorded(self, exchange: RawExchange) -> None:
+        self.terminal_page.append_exchange(exchange)
+        self.logs_page.append_exchange(exchange)
+
+    def _on_busy_changed(self, busy: bool, message: str) -> None:
+        self._busy = busy
+        self.progress.setVisible(busy)
+        self.connection_page.set_connection_state(self._current_state, busy)
+        self.terminal_page.set_connected(self._current_state == ConnectionState.CONNECTED, busy)
+        if message:
+            self.statusBar().showMessage(message)
+
+    def _on_error(self, message: str) -> None:
+        self.connection_page.show_banner(message, error=True)
+        self.statusBar().showMessage(f"Error: {message}")
+        QMessageBox.warning(self, "Adapter Communication Error", message)
+
+    def _on_settings_saved(self, config: AppConfig) -> None:
+        self._config = config
+        self._session.comm_log.set_max_entries(config.ui.max_log_entries)
+        self.apply_theme(config.ui.theme)
+        self._try_save_config()
+
+    def _try_save_config(self) -> None:
+        try:
+            save_config(self._config)
+        except ConfigurationError as exc:
+            self.statusBar().showMessage(f"Warning: could not persist settings: {exc}")
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._try_save_config()
+        if self._current_state == ConnectionState.CONNECTED:
+            self._worker.disconnect_adapter()
+        self._worker_thread.quit()
+        self._worker_thread.wait(3000)
+        super().closeEvent(event)
+
