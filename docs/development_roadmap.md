@@ -17,10 +17,10 @@
 - Chained Mode 01 supported PID discovery (`0100` → `0120` → ... → `01C0`).
 - `ECU Scan` GUI page + separate top-bar Adapter and ECU status badges.
 
-## Phase 3 — Live Data Engine
-- SAE J1979 PID decoder (`pid_manager.py`, `pid_decoder.py`).
-- Adaptive polling scheduler running in background worker.
-- Real-time PyQtGraph charts, gauges, data table (min/max/current), pause/resume, CSV export.
+## Phase 3 — Live Data Engine (Completed — Unit & GUI Tested)
+- SAE J1979 PID decoder (`obd2/pid_decoder.py`) and `PIDManager` (`obd2/pid_manager.py`).
+- Adaptive non-blocking `QTimer` polling scheduler running on worker `QThread`.
+- Real-time PyQtGraph line charts, radial gauges (`AnalogGaugeWidget`), min/max/current table, pause/resume, bounded buffer, and CSV export (`services/live_data_service.py`, `gui/live_data.py`).
 
 ## Phase 4 — DTC Diagnostics & Readiness
 - Modes 02 (Freeze Frame), 03 (Stored DTC), 07 (Pending DTC), 0A (Permanent DTC).

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Signal, Slot
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from obdscanner.adapter.adapter_detector import AdapterDetector
 from obdscanner.adapter.base import ConnectionState, RawExchange
@@ -10,9 +12,11 @@ from obdscanner.adapter.elm327 import ELM327Client
 from obdscanner.adapter.serial_transport import SerialTransport
 from obdscanner.config import Elm327Settings, SerialSettings
 from obdscanner.core.session_manager import SessionManager
+from obdscanner.obd2.pid_manager import PIDManager
 from obdscanner.obd2.services.mode01 import Mode01Service
 from obdscanner.protocols.base import ECUConnectionState
 from obdscanner.protocols.protocol_manager import ProtocolManager
+from obdscanner.services.live_data_service import AdaptivePollScheduler
 from obdscanner.utils.exceptions import OBDScannerError, SerialDisconnectedError
 from obdscanner.utils.logger import get_logger
 
@@ -25,6 +29,8 @@ class AdapterWorker(QObject):
     state_changed = Signal(object, str)  # ConnectionState, detail message
     ecu_state_changed = Signal(object, str)  # ECUConnectionState, detail message
     ecu_scan_completed = Signal(object, object)  # ProtocolDiscoveryResult, SupportedPIDsResult|None
+    live_reading_received = Signal(object)  # DecodedPIDValue
+    live_polling_state_changed = Signal(bool, bool)  # polling, paused
     adapter_info_updated = Signal(object)  # AdapterInfo | None
     exchange_recorded = Signal(object)  # RawExchange
     command_completed = Signal(object)  # RawExchange
@@ -37,6 +43,14 @@ class AdapterWorker(QObject):
         super().__init__()
         self._session = session
         self._client: ELM327Client | None = None
+        self._protocol_manager: ProtocolManager | None = None
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setSingleShot(True)
+        self._poll_timer.timeout.connect(self._poll_next_pid)
+        self._scheduler: AdaptivePollScheduler | None = None
+        self._pid_manager: PIDManager | None = None
+        self._polling = False
+        self._paused = False
 
     @Slot(str, int, object, object)
     def connect_and_initialize(
@@ -133,6 +147,7 @@ class AdapterWorker(QObject):
     @Slot()
     def disconnect_adapter(self) -> None:
         """Close the active adapter connection."""
+        self.stop_live_polling()
         self.busy_changed.emit(True, "Disconnecting...")
         try:
             self._close_existing()
@@ -156,6 +171,7 @@ class AdapterWorker(QObject):
         self.ecu_state_changed.emit(ECUConnectionState.PROBING, "ECU: Probing...")
         try:
             proto_mgr = ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
             discovery = proto_mgr.discover_protocol(preferred_code=preferred_protocol_code)
             pids_result = None
             if discovery.verified_by_ecu:
@@ -180,6 +196,95 @@ class AdapterWorker(QObject):
             self.error_occurred.emit(str(exc))
         finally:
             self.busy_changed.emit(False, "")
+
+    @Slot(list, int)
+    def start_live_polling(self, pids: list[int], target_cycle_ms: int = 600) -> None:
+        """Start non-blocking single-shot timer polling across selected Mode 01 PIDs."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot start live data: adapter is not connected.")
+            return
+        if not pids:
+            self.error_occurred.emit("Select at least one PID before starting live data.")
+            return
+
+        if self._protocol_manager is None:
+            self._protocol_manager = ProtocolManager(self._client)
+        self._pid_manager = PIDManager(self._protocol_manager)
+        self._scheduler = AdaptivePollScheduler(pids=pids, target_cycle_ms=target_cycle_ms)
+        self._polling = True
+        self._paused = False
+        self.live_polling_state_changed.emit(True, False)
+        self._poll_timer.start(10)
+
+    @Slot(bool)
+    def set_live_polling_paused(self, paused: bool) -> None:
+        """Pause or resume live data polling."""
+        if not self._polling:
+            return
+        self._paused = paused
+        self.live_polling_state_changed.emit(True, paused)
+        if paused:
+            self._poll_timer.stop()
+        else:
+            self._poll_timer.start(10)
+
+    @Slot()
+    def stop_live_polling(self) -> None:
+        """Stop live data polling timer cleanly."""
+        self._poll_timer.stop()
+        was_polling = self._polling
+        self._polling = False
+        self._paused = False
+        if was_polling:
+            self.live_polling_state_changed.emit(False, False)
+
+    @Slot()
+    def _poll_next_pid(self) -> None:
+        if not self._polling or self._paused:
+            return
+        if (
+            self._client is None
+            or not self._client.is_connected
+            or self._scheduler is None
+            or self._pid_manager is None
+        ):
+            self.stop_live_polling()
+            return
+
+        pid = self._scheduler.next_pid()
+        if pid is None:
+            self.stop_live_polling()
+            return
+
+        start = time.monotonic()
+        elapsed_ms = 0.0
+        try:
+            readings = self._pid_manager.read_pid(pid, timeout=2.0)
+            elapsed_ms = (time.monotonic() - start) * 1000.0
+            any_ok = any(not r.is_error for r in readings)
+            self._scheduler.record_outcome(pid, success=any_ok, elapsed_ms=elapsed_ms)
+            for reading in readings:
+                self.live_reading_received.emit(reading)
+        except SerialDisconnectedError as exc:
+            self.stop_live_polling()
+            self._close_existing()
+            self._session.set_adapter_info(None)
+            self._session.set_state(ConnectionState.ERROR, str(exc))
+            self.adapter_info_updated.emit(None)
+            self.state_changed.emit(ConnectionState.ERROR, str(exc))
+            self.ecu_state_changed.emit(ECUConnectionState.ERROR, "ECU: Disconnected")
+            self.error_occurred.emit(str(exc))
+            return
+        except OBDScannerError as exc:
+            elapsed_ms = (time.monotonic() - start) * 1000.0
+            self._scheduler.record_outcome(pid, success=False, elapsed_ms=elapsed_ms)
+            logger.debug("Live PID 0x%02X read error: %s", pid, exc)
+
+        if self._polling and not self._paused:
+            delay_ms = self._scheduler.next_delay_ms(elapsed_ms)
+            self._poll_timer.start(delay_ms)
+
+    @Slot(str, float)
     def send_at_command(self, command: str, timeout: float = 0.0) -> None:
         """Send a single AT command through the active ELM327Client."""
         if self._client is None or not self._client.is_connected:
@@ -232,6 +337,8 @@ class AdapterWorker(QObject):
         self.exchange_recorded.emit(exchange)
 
     def _close_existing(self) -> None:
+        self.stop_live_polling()
+        self._protocol_manager = None
         if self._client is not None:
             try:
                 self._client.disconnect()

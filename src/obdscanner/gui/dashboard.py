@@ -30,7 +30,7 @@ class DashboardPage(QWidget):
 
         header = PageHeader(
             "Dashboard",
-            "Phase 2 — ELM327 Communication Foundation & OBD-II Protocol Engine (Read-Only)",
+            "Phase 3 — ELM327 Foundation, OBD-II Protocol Engine & Live Data (Read-Only)",
         )
         root.addWidget(header)
 
@@ -65,6 +65,9 @@ class DashboardPage(QWidget):
         btn_scan = QPushButton("ECU Scan")
         btn_scan.clicked.connect(lambda: self.navigate_requested.emit("ecu_scan"))
 
+        btn_live = QPushButton("Live Data")
+        btn_live.clicked.connect(lambda: self.navigate_requested.emit("live_data"))
+
         btn_terminal = QPushButton("Open AT Terminal")
         btn_terminal.clicked.connect(lambda: self.navigate_requested.emit("terminal"))
 
@@ -76,6 +79,7 @@ class DashboardPage(QWidget):
 
         actions_layout.addWidget(btn_connect)
         actions_layout.addWidget(btn_scan)
+        actions_layout.addWidget(btn_live)
         actions_layout.addWidget(btn_terminal)
         actions_layout.addWidget(btn_logs)
         actions_layout.addWidget(btn_settings)
@@ -93,8 +97,10 @@ class DashboardPage(QWidget):
             "validation (0100 probe), CAN 11/29-bit & ISO-TP multi-frame reassembly, ISO 9141-2, "
             "ISO 14230 KWP2000, J1850 PWM/VPW parsers, NRC 7F decoding, and Mode 01 supported PID "
             "discovery.<br><br>"
+            "<b>Phase 3 — Live Data Engine (Implemented):</b> SAE J1979 PID decoder, "
+            "adaptive non-blocking polling scheduler, radial gauges, PyQtGraph line charts, "
+            "min/max/current table, pause/resume, and CSV export.<br><br>"
             "<b>Planned Phases (Not Yet Implemented):</b><br>"
-            "• Phase 3: Live Data Monitoring (PyQtGraph charts, gauges, CSV export)<br>"
             "• Phase 4: DTC Diagnostics (Modes 02, 03, 07, 0A, Readiness)<br>"
             "• Phase 5: Advanced Diagnostics (Modes 05, 06, 09, ISO-TP)<br>"
             "• Phase 6: Manufacturer-Specific Extensions (plugin architecture)<br><br>"

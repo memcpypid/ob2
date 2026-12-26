@@ -1,8 +1,8 @@
-# Test Report — Phases 1 & 2
+# Test Report — Phases 1–3
 
 **Date:** 2026-12-27  
 **Environment:** Linux, Python 3.10.12, `.venv`  
-**Installed Versions:** `pyserial 3.5`, `PySide6 6.12.1`, `pytest 9.2.0`, `ruff 0.17.8`, `mypy 2.5.0`, `types-pyserial 3.5.0.20261226`
+**Installed Versions:** `pyserial 3.5`, `PySide6 6.12.1`, `pyqtgraph 0.14.0`, `numpy 2.2.6`, `pytest 9.2.0`, `ruff 0.17.8`, `mypy 2.5.0`, `types-pyserial 3.5.0.20261226`
 
 ## 1. Automated Test Summary
 
@@ -14,22 +14,24 @@ Command executed:
 
 | Suite | Passed | Failed | Skipped | Duration |
 |---|---:|---:|---:|---:|
-| Unit Tests (`tests/unit/`) | 87 | 0 | 0 | — |
+| Unit Tests (`tests/unit/`) | 106 | 0 | 0 | — |
 | Hardware Integration (`tests/integration/`) | 2 | 0 | 0 | — |
-| **Total** | **89** | **0** | **0** | **2.33 s** |
+| **Total** | **108** | **0** | **0** | **2.46 s** |
 
-New Phase 2 unit test coverage:
-- `test_isotp.py` (7 tests): PCI classification, single frame, multi-frame VIN, multi-ECU interleaving, sequence wrap-around (> 15 frames), sequence error & incomplete detection, ELM327 `ATH0` indexed multi-frame output.
-- `test_can_and_protocols.py` (7 tests): CAN 11-bit & 29-bit (spaced & compact `ATS0`), multi-ECU, ISO-TP multi-frame, ISO 9141-2 valid & corrupt checksum, ISO 14230-4 KWP2000 valid checksum & `ATH0`, J1850 VPW.
-- `test_protocol_manager_and_mode01.py` (7 tests): supported PID bitmap decoding, protocol discovery with `0100` ECU verification, `NO DATA` / `BUS INIT ERROR` handling, NRC `7F 01 12` decoding, chained `0100`→`0120`→`0140` discovery, multi-ECU PID union, safety blocking of `04` and `08`.
-- `test_validators.py`: added `normalize_obd_command()` safety and format test.
+New Phase 3 unit test coverage (`test_pid_decoder_and_live_data.py`, 19 tests):
+- SAE J1979 decoding formulas across 14 core PIDs (Load, Coolant, STFT/LTFT, Fuel Pressure, MAP, RPM, Speed, Timing Advance, Intake Temp, MAF, Throttle, Control Module Voltage, Fuel Rate).
+- O2 sensor voltage + STFT decoding (including `0xFF` = `STFT: N/A`).
+- Graceful failure on truncated payloads and unimplemented PIDs.
+- `PIDManager` single-PID read & `NO DATA` error handling.
+- `AdaptivePollScheduler` round-robin ordering, latency-bounded gap calculation, and failing-PID backoff.
+- `LiveDataService` bounded ring buffer, bounded chart series, min/max/current/error statistics, and CSV export.
 
 ## 2. Static Analysis & Code Quality
 
 | Check | Command | Result |
 |---|---|---|
 | Ruff Linter | `.venv/bin/ruff check src tests app.py` | **All checks passed** |
-| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 48 source files** |
+| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 53 source files** |
 
 ## 3. Physical Hardware Verification
 
@@ -37,20 +39,14 @@ New Phase 2 unit test coverage:
 **Vehicle ECU Link:** Not connected (`ATRV: 0.0V` → flagged as `needs_verification`).
 
 Verified adapter-side:
-- `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATAT1`, `ATI`, `AT@1`, `ATDP`, `ATDPN`, `ATRV` all succeed cleanly (`4.5–17.5 ms` per command after `ATZ`).
-- `ATCS` returns `?` (`unknown_command`), confirming clone capability probing works accurately.
+- `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATAT1`, `ATI`, `AT@1`, `ATDP`, `ATDPN`, `ATRV` succeed cleanly.
+- `ATCS` returns `?` (`unknown_command`), accurately reflected by capability probing.
 
 ## 4. GUI Headless Smoke Test (`QT_QPA_PLATFORM=offscreen`)
 
-- Instantiated `MainWindow` with all 7 pages (`dashboard`, `connection`, `ecu_scan`, `terminal`, `logs`, `settings`, `about`).
-- Switched Light ↔ Dark theme (verified theme-aware table color updates in `ConnectionPage` and `EcuScanPage`).
-- Applied mock `AdapterInfo` (`0.0V` warning banner), `ProtocolDiscoveryResult`, and multi-ECU `SupportedPIDsResult`.
-- Closed cleanly via thread-safe `BlockingQueuedConnection` disconnect to `AdapterWorker`.
+- Verified `pyqtgraph` is active (`_HAS_PYQTGRAPH is True`).
+- Instantiated `MainWindow` with all 8 pages (`dashboard`, `connection`, `ecu_scan`, `live_data`, `terminal`, `logs`, `settings`, `about`).
+- Switched Light ↔ Dark themes (updating `ConnectionPage`, `EcuScanPage`, `LiveDataPage` chart axes/background, and `AnalogGaugeWidget`).
+- Fed live RPM and Coolant Temp readings through `LiveDataPage.handle_reading()` updating gauges, PyQtGraph curves, and min/max/current table.
+- Closed cleanly via thread-safe `BlockingQueuedConnection` disconnect and timer shutdown.
 - Result: **PASSED**.
-
-## 5. Issues Found & Fixed
-
-- **Phase 1 fix:** `validate_port_name()` now rejects `\r`, `\n`, `\x00` *before* calling `.strip()`.
-- **Phase 1 polish:** Replaced dim `Qt.GlobalColor.darkGreen` / `darkYellow` table text with theme-aware `QColor` palettes across `ConnectionPage` and `EcuScanPage`.
-- **Phase 1 polish:** `MainWindow.closeEvent()` now routes `disconnect_adapter` onto the worker thread via `QMetaObject.invokeMethod(..., BlockingQueuedConnection)`.
-- **Phase 2 fixture fix:** Corrected two test fixture checksum bytes (`0x57` → `0xAA` for ISO 9141-2, `0x62` → `0x6E` for KWP2000) caught by our protocol checksum validator.

@@ -26,6 +26,7 @@ from obdscanner.gui.about import AboutPage
 from obdscanner.gui.connection import ConnectionPage
 from obdscanner.gui.dashboard import DashboardPage
 from obdscanner.gui.ecu_scan import EcuScanPage
+from obdscanner.gui.live_data import LiveDataPage
 from obdscanner.gui.log_viewer import LogViewerPage
 from obdscanner.gui.settings import SettingsPage
 from obdscanner.gui.terminal import TerminalPage
@@ -33,6 +34,7 @@ from obdscanner.gui.themes.theme_manager import get_stylesheet
 from obdscanner.gui.widgets.status_widgets import StatusBadge
 from obdscanner.gui.workers.adapter_worker import AdapterWorker
 from obdscanner.protocols.base import ECUConnectionState
+from obdscanner.services.live_data_service import LiveDataService
 from obdscanner.utils.exceptions import ConfigurationError
 
 
@@ -45,16 +47,20 @@ class MainWindow(QMainWindow):
     _sig_detect = Signal(list)
     _sig_send_cmd = Signal(str, float)
     _sig_scan_ecu = Signal(str)
+    _sig_start_live = Signal(list, int)
+    _sig_pause_live = Signal(bool)
+    _sig_stop_live = Signal()
 
     def __init__(self, config: AppConfig | None = None) -> None:
         super().__init__()
         self._config = config or AppConfig()
         self._session = SessionManager()
+        self._live_service = LiveDataService()
         self._session.comm_log.set_max_entries(self._config.ui.max_log_entries)
         self._current_state = ConnectionState.DISCONNECTED
         self._busy = False
 
-        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 2")
+        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 3")
         self.resize(1180, 740)
         self.setMinimumSize(900, 600)
 
@@ -94,6 +100,7 @@ class MainWindow(QMainWindow):
             ("dashboard", "Dashboard"),
             ("connection", "Connect Adapter"),
             ("ecu_scan", "ECU Scan"),
+            ("live_data", "Live Data"),
             ("terminal", "AT Terminal"),
             ("logs", "Comm Logs"),
             ("settings", "Settings"),
@@ -149,6 +156,7 @@ class MainWindow(QMainWindow):
         self.dashboard_page = DashboardPage()
         self.connection_page = ConnectionPage(self._config)
         self.ecu_scan_page = EcuScanPage(theme=self._config.ui.theme)
+        self.live_data_page = LiveDataPage(self._live_service, theme=self._config.ui.theme)
         self.terminal_page = TerminalPage(self._session.comm_log)
         self.logs_page = LogViewerPage(self._session.comm_log)
         self.settings_page = SettingsPage(self._config)
@@ -158,6 +166,7 @@ class MainWindow(QMainWindow):
             ("dashboard", self.dashboard_page),
             ("connection", self.connection_page),
             ("ecu_scan", self.ecu_scan_page),
+            ("live_data", self.live_data_page),
             ("terminal", self.terminal_page),
             ("logs", self.logs_page),
             ("settings", self.settings_page),
@@ -184,10 +193,15 @@ class MainWindow(QMainWindow):
             lambda cmd: self._sig_send_cmd.emit(cmd, 0.0)
         )
         self.ecu_scan_page.scan_requested.connect(self._sig_scan_ecu.emit)
+        self.live_data_page.start_polling_requested.connect(self._sig_start_live.emit)
+        self.live_data_page.pause_polling_requested.connect(self._sig_pause_live.emit)
+        self.live_data_page.stop_polling_requested.connect(self._sig_stop_live.emit)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.theme_changed.connect(self.apply_theme)
 
-        self.statusBar().showMessage("Ready — Phase 2 (ELM327 Engine & OBD-II Protocol Layer)")
+        self.statusBar().showMessage(
+            "Ready — Phase 3 (ELM327 Engine, Protocol Layer & Live Data)"
+        )
         self.navigate_to("dashboard")
 
     def _setup_worker(self) -> None:
@@ -202,11 +216,16 @@ class MainWindow(QMainWindow):
         self._sig_detect.connect(self._worker.detect_adapters)
         self._sig_send_cmd.connect(self._worker.send_at_command)
         self._sig_scan_ecu.connect(self._worker.scan_ecu_and_pids)
+        self._sig_start_live.connect(self._worker.start_live_polling)
+        self._sig_pause_live.connect(self._worker.set_live_polling_paused)
+        self._sig_stop_live.connect(self._worker.stop_live_polling)
 
         # Incoming updates
         self._worker.state_changed.connect(self._on_state_changed)
         self._worker.ecu_state_changed.connect(self._on_ecu_state_changed)
         self._worker.ecu_scan_completed.connect(self._on_ecu_scan_completed)
+        self._worker.live_reading_received.connect(self.live_data_page.handle_reading)
+        self._worker.live_polling_state_changed.connect(self.live_data_page.set_polling_state)
         self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
         self._worker.exchange_recorded.connect(self._on_exchange_recorded)
         self._worker.detection_progress.connect(self.connection_page.show_detection_progress)
@@ -229,6 +248,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(get_stylesheet(self._config.ui.theme))
         self.connection_page.set_theme(self._config.ui.theme)
         self.ecu_scan_page.set_theme(self._config.ui.theme)
+        self.live_data_page.set_theme(self._config.ui.theme)
         next_label = "Light Theme" if self._config.ui.theme == "dark" else "Dark Theme"
         self.btn_theme_toggle.setText(f"Switch to {next_label}")
 
@@ -261,6 +281,7 @@ class MainWindow(QMainWindow):
         self.dashboard_page.update_state(state, detail)
         self.connection_page.set_connection_state(state, self._busy)
         self.ecu_scan_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
+        self.live_data_page.set_adapter_connected(state == ConnectionState.CONNECTED)
         self.terminal_page.set_connected(state == ConnectionState.CONNECTED, self._busy)
         if state != ConnectionState.CONNECTED:
             self.badge_ecu.set_status("ECU: Unknown", "neutral")
@@ -285,6 +306,8 @@ class MainWindow(QMainWindow):
         assert isinstance(discovery, ProtocolDiscoveryResult)
         assert pids is None or isinstance(pids, SupportedPIDsResult)
         self.ecu_scan_page.update_scan_result(discovery, pids)
+        if pids is not None and pids.all_pids:
+            self.live_data_page.set_supported_pids(set(pids.all_pids))
         self.badge_protocol.set_status(f"Protocol: {discovery.protocol.name}", "info")
         if discovery.verified_by_ecu:
             self.statusBar().showMessage(

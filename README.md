@@ -2,7 +2,7 @@
 
 Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapters using **Python 3** and **PySide6**.
 
-> **Current Stage:** Phase 2 — **OBD-II Protocol Engine** (built on Phase 1 ELM327 Communication Foundation, `v0.1.0`)
+> **Current Stage:** Phase 3 — **Live Data Engine** (built on Phases 1–2, `v0.1.0`)
 >
 > Vehicle compatibility is **not** guaranteed universally. Actual diagnostic support depends on the vehicle's ECU, model year, OBD-II protocol, ELM327 hardware, firmware version, and supported diagnostic services.
 
@@ -33,6 +33,13 @@ Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapt
 - **Protocol discovery & ECU validation** (`protocol_manager.py`): validates active protocol with a real read-only `0100` ECU probe instead of assuming adapter-reported `ATDP` means a live ECU link.
 - **Mode 01 supported PID discovery** (`obd2/services/mode01.py` + `pid_catalog.py`): chains `0100` → `0120` → ... → `01C0` strictly from ECU bitmaps and tracks per-ECU support.
 - **ECU Scan GUI page** (`gui/ecu_scan.py`) plus separate top-bar **Adapter** and **ECU** status badges.
+
+## Phase 3 Features
+
+- **SAE J1979 Mode 01 PID decoder** (`obd2/pid_decoder.py`): RPM, vehicle speed, coolant & intake/oil/ambient temperatures, engine load, throttle & pedal positions, MAF, MAP, fuel pressure, STFT/LTFT (Banks 1 & 2), O2 sensors (B1S1–B2S4 with voltage + STFT), timing advance, control module voltage, fuel rate, EGR, EVAP, fuel tank level, run time, distances, and equivalence ratio.
+- **PID Manager** (`obd2/pid_manager.py`): ties ECU-discovered supported PIDs to decodable definitions without assuming universal support.
+- **Adaptive Polling Scheduler & Live Data Service** (`services/live_data_service.py`): bounded ring buffer, min/max/current/error stats, non-blocking `QTimer`-driven round-robin polling on the worker `QThread`, latency-adaptive delay & failing-PID backoff, and **CSV export**.
+- **Live Data GUI page** (`gui/live_data.py` + `gui/widgets/gauge_widget.py`): PID selector (marking ECU-verified PIDs), 4 custom radial gauges, multi-curve real-time **PyQtGraph** line chart with Light/Dark theme support, min/max/current table, Pause/Resume/Stop/Clear, and Export CSV.
 
 ---
 
