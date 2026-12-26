@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QMetaObject, Qt, QThread, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -25,12 +25,14 @@ from obdscanner.core.session_manager import SessionManager
 from obdscanner.gui.about import AboutPage
 from obdscanner.gui.connection import ConnectionPage
 from obdscanner.gui.dashboard import DashboardPage
+from obdscanner.gui.ecu_scan import EcuScanPage
 from obdscanner.gui.log_viewer import LogViewerPage
 from obdscanner.gui.settings import SettingsPage
 from obdscanner.gui.terminal import TerminalPage
 from obdscanner.gui.themes.theme_manager import get_stylesheet
 from obdscanner.gui.widgets.status_widgets import StatusBadge
 from obdscanner.gui.workers.adapter_worker import AdapterWorker
+from obdscanner.protocols.base import ECUConnectionState
 from obdscanner.utils.exceptions import ConfigurationError
 
 
@@ -42,6 +44,7 @@ class MainWindow(QMainWindow):
     _sig_disconnect = Signal()
     _sig_detect = Signal(list)
     _sig_send_cmd = Signal(str, float)
+    _sig_scan_ecu = Signal(str)
 
     def __init__(self, config: AppConfig | None = None) -> None:
         super().__init__()
@@ -51,7 +54,7 @@ class MainWindow(QMainWindow):
         self._current_state = ConnectionState.DISCONNECTED
         self._busy = False
 
-        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 1")
+        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 2")
         self.resize(1180, 740)
         self.setMinimumSize(900, 600)
 
@@ -90,6 +93,7 @@ class MainWindow(QMainWindow):
         nav_items = [
             ("dashboard", "Dashboard"),
             ("connection", "Connect Adapter"),
+            ("ecu_scan", "ECU Scan"),
             ("terminal", "AT Terminal"),
             ("logs", "Comm Logs"),
             ("settings", "Settings"),
@@ -124,6 +128,7 @@ class MainWindow(QMainWindow):
         top_layout.setSpacing(10)
 
         self.badge_adapter = StatusBadge("Adapter: Disconnected", "neutral")
+        self.badge_ecu = StatusBadge("ECU: Unknown", "neutral")
         self.badge_protocol = StatusBadge("Protocol: —", "neutral")
         self.badge_voltage = StatusBadge("Voltage: —", "neutral")
         self.progress = QProgressBar()
@@ -132,6 +137,7 @@ class MainWindow(QMainWindow):
         self.progress.setVisible(False)
 
         top_layout.addWidget(self.badge_adapter)
+        top_layout.addWidget(self.badge_ecu)
         top_layout.addWidget(self.badge_protocol)
         top_layout.addWidget(self.badge_voltage)
         top_layout.addStretch(1)
@@ -142,6 +148,7 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.dashboard_page = DashboardPage()
         self.connection_page = ConnectionPage(self._config)
+        self.ecu_scan_page = EcuScanPage(theme=self._config.ui.theme)
         self.terminal_page = TerminalPage(self._session.comm_log)
         self.logs_page = LogViewerPage(self._session.comm_log)
         self.settings_page = SettingsPage(self._config)
@@ -150,6 +157,7 @@ class MainWindow(QMainWindow):
         pages = [
             ("dashboard", self.dashboard_page),
             ("connection", self.connection_page),
+            ("ecu_scan", self.ecu_scan_page),
             ("terminal", self.terminal_page),
             ("logs", self.logs_page),
             ("settings", self.settings_page),
@@ -175,10 +183,11 @@ class MainWindow(QMainWindow):
         self.terminal_page.send_command_requested.connect(
             lambda cmd: self._sig_send_cmd.emit(cmd, 0.0)
         )
+        self.ecu_scan_page.scan_requested.connect(self._sig_scan_ecu.emit)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.theme_changed.connect(self.apply_theme)
 
-        self.statusBar().showMessage("Ready — Phase 1 (ELM327 Communication Foundation)")
+        self.statusBar().showMessage("Ready — Phase 2 (ELM327 Engine & OBD-II Protocol Layer)")
         self.navigate_to("dashboard")
 
     def _setup_worker(self) -> None:
@@ -192,9 +201,12 @@ class MainWindow(QMainWindow):
         self._sig_disconnect.connect(self._worker.disconnect_adapter)
         self._sig_detect.connect(self._worker.detect_adapters)
         self._sig_send_cmd.connect(self._worker.send_at_command)
+        self._sig_scan_ecu.connect(self._worker.scan_ecu_and_pids)
 
         # Incoming updates
         self._worker.state_changed.connect(self._on_state_changed)
+        self._worker.ecu_state_changed.connect(self._on_ecu_state_changed)
+        self._worker.ecu_scan_completed.connect(self._on_ecu_scan_completed)
         self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
         self._worker.exchange_recorded.connect(self._on_exchange_recorded)
         self._worker.detection_progress.connect(self.connection_page.show_detection_progress)
@@ -215,6 +227,8 @@ class MainWindow(QMainWindow):
     def apply_theme(self, theme: str) -> None:
         self._config.ui.theme = "light" if theme == "light" else "dark"
         self.setStyleSheet(get_stylesheet(self._config.ui.theme))
+        self.connection_page.set_theme(self._config.ui.theme)
+        self.ecu_scan_page.set_theme(self._config.ui.theme)
         next_label = "Light Theme" if self._config.ui.theme == "dark" else "Dark Theme"
         self.btn_theme_toggle.setText(f"Switch to {next_label}")
 
@@ -246,11 +260,41 @@ class MainWindow(QMainWindow):
         )
         self.dashboard_page.update_state(state, detail)
         self.connection_page.set_connection_state(state, self._busy)
+        self.ecu_scan_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.terminal_page.set_connected(state == ConnectionState.CONNECTED, self._busy)
         if state != ConnectionState.CONNECTED:
+            self.badge_ecu.set_status("ECU: Unknown", "neutral")
             self.badge_protocol.set_status("Protocol: —", "neutral")
             self.badge_voltage.set_status("Voltage: —", "neutral")
         self.statusBar().showMessage(detail)
+
+    def _on_ecu_state_changed(self, ecu_state: ECUConnectionState, label: str) -> None:
+        variant_map = {
+            ECUConnectionState.UNKNOWN: "neutral",
+            ECUConnectionState.PROBING: "info",
+            ECUConnectionState.CONNECTED: "ok",
+            ECUConnectionState.NOT_RESPONDING: "warning",
+            ECUConnectionState.ERROR: "error",
+        }
+        self.badge_ecu.set_status(label, variant_map.get(ecu_state, "neutral"))
+
+    def _on_ecu_scan_completed(self, discovery: object, pids: object) -> None:
+        from obdscanner.obd2.services.mode01 import SupportedPIDsResult
+        from obdscanner.protocols.protocol_manager import ProtocolDiscoveryResult
+
+        assert isinstance(discovery, ProtocolDiscoveryResult)
+        assert pids is None or isinstance(pids, SupportedPIDsResult)
+        self.ecu_scan_page.update_scan_result(discovery, pids)
+        self.badge_protocol.set_status(f"Protocol: {discovery.protocol.name}", "info")
+        if discovery.verified_by_ecu:
+            self.statusBar().showMessage(
+                f"ECU verified on {discovery.protocol.name} "
+                f"({len(discovery.ecu_addresses)} ECU(s))."
+            )
+        else:
+            self.statusBar().showMessage(
+                f"ECU did not respond ({discovery.ecu_state.value})."
+            )
 
     def _on_adapter_info_updated(self, info: AdapterInfo | None) -> None:
         self.dashboard_page.update_adapter_info(info)
@@ -285,6 +329,9 @@ class MainWindow(QMainWindow):
         self._busy = busy
         self.progress.setVisible(busy)
         self.connection_page.set_connection_state(self._current_state, busy)
+        self.ecu_scan_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
         self.terminal_page.set_connected(self._current_state == ConnectionState.CONNECTED, busy)
         if message:
             self.statusBar().showMessage(message)
@@ -308,9 +355,15 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._try_save_config()
-        if self._current_state == ConnectionState.CONNECTED:
-            self._worker.disconnect_adapter()
-        self._worker_thread.quit()
-        self._worker_thread.wait(3000)
+        if self._worker_thread.isRunning():
+            # Route disconnect onto the worker thread so close is thread-safe
+            # even if the user closes the window during connect/init/scan.
+            QMetaObject.invokeMethod(
+                self._worker,
+                "disconnect_adapter",
+                Qt.ConnectionType.BlockingQueuedConnection,
+            )
+            self._worker_thread.quit()
+            self._worker_thread.wait(3000)
         super().closeEvent(event)
 

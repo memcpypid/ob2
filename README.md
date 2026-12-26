@@ -2,7 +2,7 @@
 
 Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapters using **Python 3** and **PySide6**.
 
-> **Current Stage:** Phase 1 — **ELM327 Communication Foundation** (`v0.1.0`)
+> **Current Stage:** Phase 2 — **OBD-II Protocol Engine** (built on Phase 1 ELM327 Communication Foundation, `v0.1.0`)
 >
 > Vehicle compatibility is **not** guaranteed universally. Actual diagnostic support depends on the vehicle's ECU, model year, OBD-II protocol, ELM327 hardware, firmware version, and supported diagnostic services.
 
@@ -18,7 +18,21 @@ Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapt
 - **Adapter capability & clone indicator detection**: non-destructive checks record which AT commands respond cleanly vs. `?`.
 - **AT Command Terminal** with quick-command chips, command history (Up/Down), safety guardrails (blocking OBD-II Mode 04 / Mode 08 and warning on baudrate/PP-mutating AT commands), raw TX/RX output, timestamps, copy, and export.
 - **Raw TX/RX Communication Logs** with filtering and export to **TXT**, **CSV**, and **JSONL**.
-- **Responsive PySide6 GUI** with **Dark** and **Light** themes and a dedicated `QThread` worker so serial I/O never freezes the UI.
+- **Responsive PySide6 GUI** with **Dark** and **Light** themes, theme-aware status table colors, and a dedicated `QThread` worker with thread-safe shutdown so serial I/O never freezes the UI.
+
+## Phase 2 Features
+
+- **Validated OBD-II request channel** (`ELM327Client.send_obd_command()` + `normalize_obd_command()`), blocking Mode `08` unconditionally and Mode `04` by default.
+- **Modular protocol parsers** under `src/obdscanner/protocols/`:
+  - `iso15765.py` + `can.py` — ISO 15765-4 CAN (11-bit & 29-bit, spaced & compact `ATS0` formats, multi-ECU)
+  - `isotp.py` — ISO 15765-2 (ISO-TP) single-frame, multi-frame, wrap-around sequence checks, multi-ECU interleaving, and ELM327 `ATH0` indexed multi-frame output (`0: ...`, `1: ...`)
+  - `iso9141.py` — ISO 9141-2 with `ATH1` checksum verification & `ATH0` fallback
+  - `iso14230.py` — ISO 14230-4 KWP2000 (5-baud & fast init) with `ATH1` checksum verification & `ATH0` fallback
+  - `j1850.py` — SAE J1850 PWM & VPW headered/headerless parsing
+- **Negative Response Code (`7F <sid> <nrc>`) decoding** (`obd2/nrc.py`).
+- **Protocol discovery & ECU validation** (`protocol_manager.py`): validates active protocol with a real read-only `0100` ECU probe instead of assuming adapter-reported `ATDP` means a live ECU link.
+- **Mode 01 supported PID discovery** (`obd2/services/mode01.py` + `pid_catalog.py`): chains `0100` → `0120` → ... → `01C0` strictly from ECU bitmaps and tracks per-ECU support.
+- **ECU Scan GUI page** (`gui/ecu_scan.py`) plus separate top-bar **Adapter** and **ECU** status badges.
 
 ---
 

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -37,6 +38,8 @@ class ConnectionPage(QWidget):
     def __init__(self, config: AppConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._config = config
+        self._theme = config.ui.theme
+        self._last_info: AdapterInfo | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
@@ -258,7 +261,19 @@ class ConnectionPage(QWidget):
     def hide_banner(self) -> None:
         self.banner.setVisible(False)
 
+    def set_theme(self, theme: str) -> None:
+        """Update table status colors to maintain contrast across Light and Dark themes."""
+        self._theme = "light" if theme == "light" else "dark"
+        if self._last_info is not None:
+            self.update_adapter_info(self._last_info)
+
+    def _status_color(self, ok: bool) -> QColor:
+        if self._theme == "light":
+            return QColor("#1a7f37") if ok else QColor("#9a6700")
+        return QColor("#56d364") if ok else QColor("#e3b341")
+
     def update_adapter_info(self, info: AdapterInfo | None) -> None:
+        self._last_info = info
         if info is None:
             self.card_fw.set_content("—", "")
             self.card_desc.set_content("—", "")
@@ -307,9 +322,7 @@ class ConnectionPage(QWidget):
             self.init_table.setItem(row, 0, QTableWidgetItem(step.command))
             self.init_table.setItem(row, 1, QTableWidgetItem(step.label))
             status_item = QTableWidgetItem(step.status.value.upper())
-            status_item.setForeground(
-                Qt.GlobalColor.darkGreen if step.success else Qt.GlobalColor.darkYellow
-            )
+            status_item.setForeground(self._status_color(step.success))
             self.init_table.setItem(row, 2, status_item)
             resp_preview = step.cleaned_response.replace("\n", " | ") or "(empty)"
             self.init_table.setItem(row, 3, QTableWidgetItem(resp_preview))
@@ -339,8 +352,8 @@ class ConnectionPage(QWidget):
             )
             item = QTableWidgetItem(text)
             if val is True:
-                item.setForeground(Qt.GlobalColor.darkGreen)
+                item.setForeground(self._status_color(True))
             elif val is False:
-                item.setForeground(Qt.GlobalColor.darkYellow)
+                item.setForeground(self._status_color(False))
             self.cap_table.setItem(row, 1, item)
 

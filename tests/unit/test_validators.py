@@ -7,6 +7,7 @@ import pytest
 from obdscanner.utils.exceptions import ValidationError
 from obdscanner.utils.validators import (
     normalize_at_command,
+    normalize_obd_command,
     validate_baudrate,
     validate_port_name,
     validate_safe_terminal_command,
@@ -77,4 +78,20 @@ def test_validate_safe_terminal_command_warns_mutating_at() -> None:
 def test_validate_safe_terminal_command_blocks_raw_obd_modes(obd_cmd: str) -> None:
     with pytest.raises(ValidationError):
         validate_safe_terminal_command(obd_cmd)
+
+
+def test_normalize_obd_command_safety_and_format() -> None:
+    assert normalize_obd_command(" 01 0c ") == "010C"
+    assert normalize_obd_command("0902") == "0902"
+    with pytest.raises(ValidationError):
+        normalize_obd_command("04")
+    assert normalize_obd_command("04", allow_mode04=True) == "04"
+    with pytest.raises(ValidationError):
+        normalize_obd_command("08")
+    with pytest.raises(ValidationError):
+        normalize_obd_command("08", allow_mode04=True)
+    with pytest.raises(ValidationError):
+        normalize_obd_command("ATI")
+    with pytest.raises(ValidationError):
+        normalize_obd_command("010")
 

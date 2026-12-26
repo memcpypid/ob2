@@ -47,7 +47,7 @@ from obdscanner.utils.exceptions import (
     SerialDisconnectedError,
 )
 from obdscanner.utils.logger import get_comm_logger, get_logger
-from obdscanner.utils.validators import normalize_at_command
+from obdscanner.utils.validators import normalize_at_command, normalize_obd_command
 
 logger = get_logger("adapter.elm327")
 comm_logger = get_comm_logger()
@@ -175,6 +175,73 @@ class ELM327Client:
 
         comm_logger.debug(
             "TX=%r | RX=%r | status=%s | %.1fms",
+            raw_tx,
+            raw_rx,
+            status.value,
+            elapsed_ms,
+        )
+
+        if self._on_exchange is not None:
+            self._on_exchange(exchange)
+
+        return exchange
+
+    def send_obd_command(
+        self,
+        command: str,
+        timeout: float = 5.0,
+        clear_buffers: bool = True,
+        allow_mode04: bool = False,
+    ) -> RawExchange:
+        """Send a validated hexadecimal OBD-II request and wait for prompt ``>``.
+
+        Strictly enforces read-only safety checks via ``normalize_obd_command()``.
+        """
+        normalized = normalize_obd_command(command, allow_mode04=allow_mode04)
+        raw_tx = (normalized + "\r").encode("ascii")
+
+        with self._lock:
+            if not self._transport.is_open:
+                raise SerialDisconnectedError(
+                    f"Cannot send OBD-II request '{normalized}': transport is not connected."
+                )
+
+            if clear_buffers:
+                self._transport.reset_buffers()
+
+            start = time.monotonic()
+            timestamp = datetime.now(timezone.utc)
+            self._transport.write_bytes(raw_tx)
+
+            raw_rx, prompt_received = self._transport.read_until_prompt(
+                prompt=b">",
+                timeout=timeout,
+            )
+            elapsed_ms = (time.monotonic() - start) * 1000.0
+
+        cleaned_text, cleaned_lines, _ = decode_and_clean_response(raw_rx, sent_command=normalized)
+        status, searching_seen, error_msg = classify_response(
+            cleaned_lines=cleaned_lines,
+            prompt_received=prompt_received,
+            timed_out=not prompt_received,
+        )
+
+        exchange = RawExchange(
+            timestamp=timestamp,
+            command=normalized,
+            raw_tx=raw_tx,
+            raw_rx=raw_rx,
+            cleaned_text=cleaned_text,
+            cleaned_lines=cleaned_lines,
+            elapsed_ms=elapsed_ms,
+            status=status,
+            prompt_received=prompt_received,
+            searching_seen=searching_seen,
+            error_message=error_msg,
+        )
+
+        comm_logger.debug(
+            "OBD TX=%r | RX=%r | status=%s | %.1fms",
             raw_tx,
             raw_rx,
             status.value,

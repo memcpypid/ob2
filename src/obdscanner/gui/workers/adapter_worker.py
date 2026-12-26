@@ -10,6 +10,9 @@ from obdscanner.adapter.elm327 import ELM327Client
 from obdscanner.adapter.serial_transport import SerialTransport
 from obdscanner.config import Elm327Settings, SerialSettings
 from obdscanner.core.session_manager import SessionManager
+from obdscanner.obd2.services.mode01 import Mode01Service
+from obdscanner.protocols.base import ECUConnectionState
+from obdscanner.protocols.protocol_manager import ProtocolManager
 from obdscanner.utils.exceptions import OBDScannerError, SerialDisconnectedError
 from obdscanner.utils.logger import get_logger
 
@@ -20,6 +23,8 @@ class AdapterWorker(QObject):
     """Owns ELM327Client operations so the GUI thread never blocks on serial I/O."""
 
     state_changed = Signal(object, str)  # ConnectionState, detail message
+    ecu_state_changed = Signal(object, str)  # ECUConnectionState, detail message
+    ecu_scan_completed = Signal(object, object)  # ProtocolDiscoveryResult, SupportedPIDsResult|None
     adapter_info_updated = Signal(object)  # AdapterInfo | None
     exchange_recorded = Signal(object)  # RawExchange
     command_completed = Signal(object)  # RawExchange
@@ -136,9 +141,45 @@ class AdapterWorker(QObject):
             self.adapter_info_updated.emit(None)
             self.state_changed.emit(ConnectionState.DISCONNECTED, "Disconnected")
         finally:
+            self._session.set_adapter_info(None)
+            self.ecu_state_changed.emit(ECUConnectionState.UNKNOWN, "ECU: Unknown")
             self.busy_changed.emit(False, "")
 
-    @Slot(str, float)
+    @Slot(str)
+    def scan_ecu_and_pids(self, preferred_protocol_code: str = "0") -> None:
+        """Discover active OBD-II protocol via 0100 probe and list supported Mode 01 PIDs."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot scan ECU: adapter is not connected.")
+            return
+
+        self.busy_changed.emit(True, "Probing ECU with Mode 01 PID 0x00...")
+        self.ecu_state_changed.emit(ECUConnectionState.PROBING, "ECU: Probing...")
+        try:
+            proto_mgr = ProtocolManager(self._client)
+            discovery = proto_mgr.discover_protocol(preferred_code=preferred_protocol_code)
+            pids_result = None
+            if discovery.verified_by_ecu:
+                self.busy_changed.emit(True, "Discovering supported Mode 01 PID ranges...")
+                mode01 = Mode01Service(proto_mgr)
+                pids_result = mode01.discover_supported_pids()
+            self.ecu_state_changed.emit(
+                discovery.ecu_state,
+                f"ECU: {discovery.ecu_state.value.replace('_', ' ').title()}",
+            )
+            self.ecu_scan_completed.emit(discovery, pids_result)
+        except SerialDisconnectedError as exc:
+            self._close_existing()
+            self._session.set_adapter_info(None)
+            self._session.set_state(ConnectionState.ERROR, str(exc))
+            self.adapter_info_updated.emit(None)
+            self.state_changed.emit(ConnectionState.ERROR, str(exc))
+            self.ecu_state_changed.emit(ECUConnectionState.ERROR, "ECU: Disconnected")
+            self.error_occurred.emit(str(exc))
+        except OBDScannerError as exc:
+            self.ecu_state_changed.emit(ECUConnectionState.ERROR, "ECU: Error")
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
     def send_at_command(self, command: str, timeout: float = 0.0) -> None:
         """Send a single AT command through the active ELM327Client."""
         if self._client is None or not self._client.is_connected:

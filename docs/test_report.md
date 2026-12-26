@@ -1,6 +1,6 @@
-# Test Report — Phase 1 (ELM327 Communication Foundation)
+# Test Report — Phases 1 & 2
 
-**Date:** 2026-12-26  
+**Date:** 2026-12-27  
 **Environment:** Linux, Python 3.10.12, `.venv`  
 **Installed Versions:** `pyserial 3.5`, `PySide6 6.12.1`, `pytest 9.2.0`, `ruff 0.17.8`, `mypy 2.5.0`, `types-pyserial 3.5.0.20261226`
 
@@ -14,73 +14,43 @@ Command executed:
 
 | Suite | Passed | Failed | Skipped | Duration |
 |---|---:|---:|---:|---:|
-| Unit Tests (`tests/unit/`) | 65 | 0 | 0 | — |
+| Unit Tests (`tests/unit/`) | 87 | 0 | 0 | — |
 | Hardware Integration (`tests/integration/`) | 2 | 0 | 0 | — |
-| **Total** | **67** | **0** | **0** | **2.31 s** |
+| **Total** | **89** | **0** | **0** | **2.33 s** |
 
-Default offline run (without `--run-hardware`):
-- `65 passed, 2 skipped` (hardware tests are cleanly opt-in via `--run-hardware` or `OBD_HARDWARE_TEST=1`).
+New Phase 2 unit test coverage:
+- `test_isotp.py` (7 tests): PCI classification, single frame, multi-frame VIN, multi-ECU interleaving, sequence wrap-around (> 15 frames), sequence error & incomplete detection, ELM327 `ATH0` indexed multi-frame output.
+- `test_can_and_protocols.py` (7 tests): CAN 11-bit & 29-bit (spaced & compact `ATS0`), multi-ECU, ISO-TP multi-frame, ISO 9141-2 valid & corrupt checksum, ISO 14230-4 KWP2000 valid checksum & `ATH0`, J1850 VPW.
+- `test_protocol_manager_and_mode01.py` (7 tests): supported PID bitmap decoding, protocol discovery with `0100` ECU verification, `NO DATA` / `BUS INIT ERROR` handling, NRC `7F 01 12` decoding, chained `0100`→`0120`→`0140` discovery, multi-ECU PID union, safety blocking of `04` and `08`.
+- `test_validators.py`: added `normalize_obd_command()` safety and format test.
 
 ## 2. Static Analysis & Code Quality
 
 | Check | Command | Result |
 |---|---|---|
 | Ruff Linter | `.venv/bin/ruff check src tests app.py` | **All checks passed** |
-| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 33 source files** |
-| Bytecode Compile | `.venv/bin/python -m compileall -q app.py src tests` | **Clean** |
+| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 48 source files** |
 
 ## 3. Physical Hardware Verification
 
 **Device:** `/dev/ttyUSB0` — WCH CH340 USB-Serial (`USB VID:PID=1A86:7523`, `38400` baud)  
-**Vehicle Connection:** Not connected / `ATRV: 0.0V` (vehicle ECU not tested in Phase 1).
+**Vehicle ECU Link:** Not connected (`ATRV: 0.0V` → flagged as `needs_verification`).
 
-Observed initialization sequence output:
+Verified adapter-side:
+- `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATAT1`, `ATI`, `AT@1`, `ATDP`, `ATDPN`, `ATRV` all succeed cleanly (`4.5–17.5 ms` per command after `ATZ`).
+- `ATCS` returns `?` (`unknown_command`), confirming clone capability probing works accurately.
 
-| Command | Status | Latency | Response |
-|---|---|---:|---|
-| `ATZ` | `data` | `1501.4 ms` | `ELM327 v1.5` |
-| `ATE0` | `ok` | `5.3 ms` | `OK` |
-| `ATL0` | `ok` | `5.0 ms` | `OK` |
-| `ATS0` | `ok` | `5.0 ms` | `OK` |
-| `ATH0` | `ok` | `5.0 ms` | `OK` |
-| `ATAT1` | `ok` | `5.1 ms` | `OK` |
-| `ATI` | `data` | `17.5 ms` | `ELM327 v1.5` |
-| `AT@1` | `data` | `11.3 ms` | `OBDII to RS232 Interpreter` |
-| `ATDP` | `data` | `10.7 ms` | `ISO 15765-4 (CAN 11/500)` |
-| `ATDPN` | `data` | `7.9 ms` | `0` |
-| `ATRV` | `data` | `15.6 ms` | `0.0V` → classified as `needs_verification` |
-| `ATCS` | `unknown_command` | `4.5 ms` | `?` |
+## 4. GUI Headless Smoke Test (`QT_QPA_PLATFORM=offscreen`)
 
-Detected warnings:
-- Reports `ELM327 v1.5` (informational clone firmware indicator).
-- `0.0V` reported by `ATRV` flagged as **Verification Required**.
-- `ATCS` unsupported (`?`), demonstrating why capability probing is required.
+- Instantiated `MainWindow` with all 7 pages (`dashboard`, `connection`, `ecu_scan`, `terminal`, `logs`, `settings`, `about`).
+- Switched Light ↔ Dark theme (verified theme-aware table color updates in `ConnectionPage` and `EcuScanPage`).
+- Applied mock `AdapterInfo` (`0.0V` warning banner), `ProtocolDiscoveryResult`, and multi-ECU `SupportedPIDsResult`.
+- Closed cleanly via thread-safe `BlockingQueuedConnection` disconnect to `AdapterWorker`.
+- Result: **PASSED**.
 
-## 4. GUI Headless Smoke Test
+## 5. Issues Found & Fixed
 
-Command executed with `QT_QPA_PLATFORM=offscreen`:
-- Instantiated `MainWindow`
-- Navigated across all 6 Phase 1 pages (`dashboard`, `connection`, `terminal`, `logs`, `settings`, `about`)
-- Switched Dark ↔ Light themes
-- Applied `ConnectionState.CONNECTED` and `AdapterInfo` with `0.0V` warning banner
-- Closed cleanly (`QThread` shutdown completed without hanging)
-- Result: **PASSED**
-
-## 5. Bug Caught & Fixed During QA
-
-- `validate_port_name()` previously stripped whitespace before checking for `\r`/`\n`, allowing trailing `\r` to pass validation. Fixed to reject `\r`, `\n`, and `\x00` before calling `.strip()`.
-
-## 6. Phase 1 Acceptance Criteria Checklist
-
-1. Detect `/dev/ttyUSB0` on Linux — **Verified on physical host**
-2. Cross-platform serial enumeration (Windows/macOS via `pyserial`) — **Implemented** (not yet hardware-tested on Windows/macOS)
-3. Connect at `38400` baud — **Verified on physical adapter**
-4. Execute `ATZ` — **Verified on physical adapter**
-5. Execute `ATI` — **Verified on physical adapter**
-6. Read `ATDP` and `ATDPN` — **Verified on physical adapter**
-7. Read `ATRV` and classify `0.0V` as needing verification — **Verified on physical adapter & unit tests**
-8. Manual AT command execution — **Verified via engine, hardware test, and TerminalPage**
-9. Non-blocking GUI (`QThread` worker) — **Implemented & verified via headless smoke test**
-10. All unit tests passing — **65/65 unit + 2/2 hardware passed**
-11. Installation & usage documentation — **Available in `README.md` and `docs/`**
-
+- **Phase 1 fix:** `validate_port_name()` now rejects `\r`, `\n`, `\x00` *before* calling `.strip()`.
+- **Phase 1 polish:** Replaced dim `Qt.GlobalColor.darkGreen` / `darkYellow` table text with theme-aware `QColor` palettes across `ConnectionPage` and `EcuScanPage`.
+- **Phase 1 polish:** `MainWindow.closeEvent()` now routes `disconnect_adapter` onto the worker thread via `QMetaObject.invokeMethod(..., BlockingQueuedConnection)`.
+- **Phase 2 fixture fix:** Corrected two test fixture checksum bytes (`0x57` → `0xAA` for ISO 9141-2, `0x62` → `0x6E` for KWP2000) caught by our protocol checksum validator.

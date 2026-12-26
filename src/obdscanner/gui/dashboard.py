@@ -30,7 +30,7 @@ class DashboardPage(QWidget):
 
         header = PageHeader(
             "Dashboard",
-            "Phase 1 — ELM327 Communication Foundation (Read-Only Adapter Diagnostics)",
+            "Phase 2 — ELM327 Communication Foundation & OBD-II Protocol Engine (Read-Only)",
         )
         root.addWidget(header)
 
@@ -62,6 +62,9 @@ class DashboardPage(QWidget):
         btn_connect.setObjectName("PrimaryButton")
         btn_connect.clicked.connect(lambda: self.navigate_requested.emit("connection"))
 
+        btn_scan = QPushButton("ECU Scan")
+        btn_scan.clicked.connect(lambda: self.navigate_requested.emit("ecu_scan"))
+
         btn_terminal = QPushButton("Open AT Terminal")
         btn_terminal.clicked.connect(lambda: self.navigate_requested.emit("terminal"))
 
@@ -72,6 +75,7 @@ class DashboardPage(QWidget):
         btn_settings.clicked.connect(lambda: self.navigate_requested.emit("settings"))
 
         actions_layout.addWidget(btn_connect)
+        actions_layout.addWidget(btn_scan)
         actions_layout.addWidget(btn_terminal)
         actions_layout.addWidget(btn_logs)
         actions_layout.addWidget(btn_settings)
@@ -82,12 +86,14 @@ class DashboardPage(QWidget):
         roadmap_group = QGroupBox("Implementation Status")
         roadmap_layout = QVBoxLayout(roadmap_group)
         roadmap_label = QLabel(
-            "<b>Phase 1 — ELM327 Communication Foundation (Active):</b> Serial enumeration, "
+            "<b>Phase 1 — ELM327 Communication Foundation (Implemented):</b> Serial enumeration, "
             "auto-detection, configurable initialization (ATZ/ATE0/ATL0/ATS0/ATH/ATAT/ATDP/ATRV), "
             "capability probing, raw TX/RX logging, and AT Command Terminal.<br><br>"
+            "<b>Phase 2 — OBD-II Protocol Engine (Implemented):</b> Protocol selection & ECU "
+            "validation (0100 probe), CAN 11/29-bit & ISO-TP multi-frame reassembly, ISO 9141-2, "
+            "ISO 14230 KWP2000, J1850 PWM/VPW parsers, NRC 7F decoding, and Mode 01 supported PID "
+            "discovery.<br><br>"
             "<b>Planned Phases (Not Yet Implemented):</b><br>"
-            "• Phase 2: OBD-II Protocol Engine "
-            "(ISO 9141-2, KWP2000, CAN 11/29-bit, PID discovery)<br>"
             "• Phase 3: Live Data Monitoring (PyQtGraph charts, gauges, CSV export)<br>"
             "• Phase 4: DTC Diagnostics (Modes 02, 03, 07, 0A, Readiness)<br>"
             "• Phase 5: Advanced Diagnostics (Modes 05, 06, 09, ISO-TP)<br>"

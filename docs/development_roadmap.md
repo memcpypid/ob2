@@ -1,6 +1,6 @@
 # Development Roadmap
 
-## Phase 1 — ELM327 Communication Foundation (Current)
+## Phase 1 — ELM327 Communication Foundation (Completed)
 - Project scaffold, packaging config (`pyproject.toml`), virtual environment setup.
 - Cross-platform serial enumeration & ELM327 auto-detection.
 - Decoupled `SerialTransport` + `ELM327Client` command engine.
@@ -10,11 +10,12 @@
 - PySide6 GUI with Dark/Light themes, `QThread` worker, Connection view, AT Terminal, Log Viewer, Settings, and About.
 - Unit tests with `MockELM327Transport` + opt-in physical hardware integration tests.
 
-## Phase 2 — OBD-II Protocol Engine
-- `src/obdscanner/protocols/` (base, protocol manager, ISO 9141-2, ISO 14230 KWP2000, ISO 15765-4 CAN, ISO-TP reassembly).
-- ECU discovery and multi-ECU response handling.
-- Mode 01 supported PID bitmap discovery (`0100`, `0120`, `0140`, etc.).
-- Strict request/response validation and error classification.
+## Phase 2 — OBD-II Protocol Engine (Completed — Fixture-Verified)
+- `src/obdscanner/protocols/` (`base.py`, `can.py`, `isotp.py`, `iso15765.py`, `iso9141.py`, `iso14230.py`, `j1850.py`, `protocol_manager.py`).
+- `src/obdscanner/obd2/` (`nrc.py`, `pid_catalog.py`, `services/mode01.py`).
+- Protocol discovery with live `0100` ECU validation & multi-ECU response handling.
+- Chained Mode 01 supported PID discovery (`0100` → `0120` → ... → `01C0`).
+- `ECU Scan` GUI page + separate top-bar Adapter and ECU status badges.
 
 ## Phase 3 — Live Data Engine
 - SAE J1979 PID decoder (`pid_manager.py`, `pid_decoder.py`).

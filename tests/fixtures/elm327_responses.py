@@ -77,3 +77,51 @@ RAW_EMPTY_PROMPT = b"\r\r>"
 RAW_TRUNCATED_NO_PROMPT = b"ELM327 v1.5\r"
 RAW_BUFFER_FULL = b"BUFFER FULL\r\r>"
 
+# --- Phase 2 OBD-II ECU response fixtures ---
+
+# CAN 11-bit ATH1 single-ECU (7E8) supporting PIDs [01..20] including 0x20 continuation
+CAN11_ATH1_0100 = b"7E8 06 41 00 BE 3F B8 11\r\r>"
+# CAN 11-bit ATH1 ATS0 compact format supporting PIDs [21..40] with 0x40 continuation
+CAN11_ATH1_COMPACT_0120 = b"7E80641208005B011\r\r>"
+# CAN 11-bit ATH1 PIDs [41..60] without continuation
+CAN11_ATH1_0140 = b"7E8 06 41 40 FE D0 04 00\r\r>"
+
+# CAN 11-bit ATH1 multi-ECU (Engine 7E8 + Transmission 7E9)
+CAN11_ATH1_MULTI_ECU_0100 = (
+    b"7E8 06 41 00 BE 3F B8 11\r"
+    b"7E9 06 41 00 98 18 00 00\r\r>"
+)
+
+# CAN 29-bit ATH1 (18DAF110)
+CAN29_ATH1_0100 = b"18DAF110 06 41 00 BE 1F A8 13\r\r>"
+
+# CAN 11-bit ATH1 ISO-TP multi-frame (Mode 09 PID 02 VIN = 17 ASCII chars: 1HGCM82633A004352)
+# Total payload = 3 header bytes (49 02 01) + 17 VIN bytes = 20 bytes (0x014)
+CAN11_ATH1_ISOTP_VIN = (
+    b"7E8 10 14 49 02 01 31 48 47\r"
+    b"7E8 21 43 4D 38 32 36 33 33\r"
+    b"7E8 22 41 30 30 34 33 35 32\r\r>"
+)
+
+# ELM327 ATH0 indexed multi-frame VIN format
+CAN11_ATH0_INDEXED_VIN = (
+    b"014\r"
+    b"0: 49 02 01 31 48 47\r"
+    b"1: 43 4D 38 32 36 33 33\r"
+    b"2: 41 30 30 34 33 35 32\r\r>"
+)
+
+# CAN 11-bit ATH1 Negative Response (7F 01 12 — Sub-function/PID not supported)
+CAN11_ATH1_NRC_12 = b"7E8 03 7F 01 12 AA AA AA AA\r\r>"
+
+# ISO 9141-2 ATH1 with checksum (48 6B 10 41 00 BE 1F B8 11 -> sum & 0xFF = 0xAA)
+ISO9141_ATH1_0100 = b"48 6B 10 41 00 BE 1F B8 11 AA\r\r>"
+
+# KWP2000 (ISO 14230-4) ATH1 length in format byte (0x86 = 6 data bytes) + checksum
+# 86 F1 10 41 00 BE 1F B8 11 -> sum & 0xFF = 0x6E
+KWP2000_ATH1_0100 = b"86 F1 10 41 00 BE 1F B8 11 6E\r\r>"
+
+# J1850 VPW ATH1 (48 6B 10 41 00 BE 1F B8 11 <CRC>)
+J1850_ATH1_0100 = b"48 6B 10 41 00 BE 1F B8 11 AA\r\r>"
+
+

@@ -114,3 +114,44 @@ def validate_safe_terminal_command(command: str) -> tuple[str, bool, str]:
         f"Unsupported command '{command}'. Enter an ELM327 AT command (e.g. ATI, ATDP, ATRV)."
     )
 
+
+def normalize_obd_command(command: str, allow_mode04: bool = False) -> str:
+    """Normalize and validate a hexadecimal OBD-II service request.
+
+    Removes spaces and returns compact uppercase hex (e.g. ``'0100'``).
+    Enforces read-only safety: Mode ``08`` (control/actuation) is always blocked,
+    and Mode ``04`` (Clear DTC) is blocked unless ``allow_mode04=True``.
+    """
+    if not isinstance(command, str):
+        raise ValidationError("OBD-II command must be a string.")
+    if any(ch in command for ch in ("\r", "\n", "\x00")):
+        raise ValidationError("OBD-II command must not contain CR, LF, or NUL characters.")
+
+    stripped = command.strip().upper()
+    if not stripped:
+        raise ValidationError("OBD-II command cannot be empty.")
+    if stripped.startswith("AT"):
+        raise ValidationError(
+            f"'{command}' is an AT command; use send_command() instead of send_obd_command()."
+        )
+    if not _OBD_HEX_RE.match(stripped):
+        raise ValidationError(
+            f"Invalid OBD-II hex command '{command}'. Expected even-length hexadecimal bytes "
+            "(e.g. '0100' or '01 0C')."
+        )
+
+    compact = stripped.replace(" ", "")
+    if len(compact) > 16:
+        raise ValidationError(
+            f"OBD-II command '{compact}' exceeds safe length limit (max 8 bytes / 16 hex chars)."
+        )
+    if compact.startswith("04") and not allow_mode04:
+        raise ValidationError(
+            "Mode 04 (Clear DTC) is disabled without explicit user confirmation."
+        )
+    if compact.startswith("08"):
+        raise ValidationError(
+            "Mode 08 (Control of On-board System / Actuation) is disabled for safety."
+        )
+    return compact
+

@@ -20,7 +20,7 @@ class AboutPage(QWidget):
         root.addWidget(
             PageHeader(
                 f"About {__app_name__}",
-                f"Version {__version__} — Phase 1 (ELM327 Communication Foundation)",
+                f"Version {__version__} — Phase 2 (ELM327 Foundation & OBD-II Protocol Engine)",
             )
         )
 
@@ -29,13 +29,15 @@ class AboutPage(QWidget):
         info_label = QLabel(
             "Universal OBD2 Scanner is a modular Python + PySide6 desktop diagnostic application "
             "built on top of ELM327 USB-serial adapters.<br><br>"
-            "<b>Current Release Scope (Phase 1):</b><br>"
-            "• Cross-platform serial port enumeration & auto-detection<br>"
+            "<b>Implemented Scope (Phases 1 &amp; 2):</b><br>"
+            "• Cross-platform serial port enumeration &amp; auto-detection<br>"
             "• Thread-safe ELM327 command engine decoupled from PySerial<br>"
-            "• Configurable initialization & capability probing<br>"
-            "• Voltage classification (0.0V flagged as requiring verification)<br>"
-            "• Raw TX/RX communication logging & export (TXT / CSV / JSONL)<br>"
-            "• Interactive AT Command Terminal with safety guardrails"
+            "• Configurable initialization, capability probing &amp; voltage classification<br>"
+            "• Raw TX/RX communication logging &amp; export (TXT / CSV / JSONL)<br>"
+            "• Interactive AT Command Terminal with safety guardrails<br>"
+            "• OBD-II Protocol Engine: ISO 15765-4 CAN (11/29-bit), ISO-TP reassembly, "
+            "ISO 9141-2, ISO 14230 KWP2000, J1850 PWM/VPW, NRC 0x7F decoding<br>"
+            "• ECU Scan page with 0100 validation probe &amp; Mode 01 supported PID discovery"
         )
         info_label.setWordWrap(True)
         info_layout.addWidget(info_label)
