@@ -1,4 +1,4 @@
-# Test Report — Phases 1–5
+# Final Test Report — Phases 1–7 (`v0.1.0`)
 
 **Date:** 2026-12-27  
 **Environment:** Linux, Python 3.10.12, `.venv`  
@@ -14,23 +14,16 @@ Command executed:
 
 | Suite | Passed | Failed | Skipped | Duration |
 |---|---:|---:|---:|---:|
-| Unit Tests (`tests/unit/`) | 128 | 0 | 0 | — |
+| Unit Tests (`tests/unit/`) | 130 | 0 | 0 | — |
 | Hardware Integration (`tests/integration/`) | 2 | 0 | 0 | — |
-| **Total** | **130** | **0** | **0** | **2.55 s** |
-
-New Phase 5 unit test coverage (`test_advanced_modes.py`, 6 tests):
-- ISO 3779 VIN validation (valid check digit, mismatch warning, invalid charset/length).
-- Mode 05 explicit CAN protocol rejection + legacy ISO 9141-2 parsing.
-- Mode 06 CAN 9-byte parsing (Pass & Out of Range limits) + OBDMID discovery over multi-frame ISO-TP.
-- Mode 08 strictly disabled safety guard.
-- Mode 09 multi-frame ISO-TP VIN, Calibration ID, CVN, and ECU Name parsing & service orchestration.
+| **Total** | **132** | **0** | **0** | **2.62 s** |
 
 ## 2. Static Analysis & Code Quality
 
 | Check | Command | Result |
 |---|---|---|
 | Ruff Linter | `.venv/bin/ruff check src tests app.py` | **All checks passed** |
-| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 75 source files** |
+| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 81 source files** |
 
 ## 3. Physical Hardware Verification
 
@@ -43,7 +36,7 @@ Verified adapter-side:
 
 ## 4. GUI Headless Smoke Test (`QT_QPA_PLATFORM=offscreen`)
 
-- Instantiated `MainWindow(db_manager=DatabaseManager(':memory:'))` with all 13 pages (`dashboard`, `connection`, `vehicle_info`, `ecu_scan`, `live_data`, `dtc`, `freeze_frame`, `readiness`, `monitoring`, `terminal`, `logs`, `settings`, `about`).
+- Instantiated `MainWindow(db_manager=DatabaseManager(':memory:'))` with all **15** pages: `dashboard`, `connection`, `vehicle_info`, `ecu_scan`, `live_data`, `dtc`, `freeze_frame`, `readiness`, `monitoring`, `terminal`, `history`, `reports`, `logs`, `settings`, `about`.
 - Switched Light ↔ Dark themes across theme-aware pages.
-- Populated `VehicleInfoPage` and `OnboardMonitoringPage` (Mode 06 + Mode 05 CAN notice) and closed cleanly.
+- Refreshed `DiagnosticHistoryPage` and `ReportsPage` preview cleanly.
 - Result: **PASSED**.

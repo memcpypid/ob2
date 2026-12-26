@@ -37,10 +37,14 @@
 - Mode 08 explicitly guarded and documented as disabled for safety.
 - GUI pages: `Vehicle Info` and `On-board Monitoring`.
 
-## Phase 6 — Manufacturer-Specific Extensions
-- Plugin interface and registry under `src/obdscanner/manufacturers/`.
-- Strictly opt-in, documented, and hardware-tested brand extensions.
+## Phase 6 — Manufacturer-Specific Extensions (Framework Completed)
+- Opt-in read-only plugin interface & registry (`src/obdscanner/manufacturers/`).
+- Starts empty; no unverified OEM protocols or PIDs pre-loaded.
+- Rejects non-read-only plugins and separates `verified_on_hardware` metadata.
 
-## Phase 7 — Release & Packaging
-- Full QA pass, performance profiling, PyInstaller builds (Linux/Windows/macOS), user guide, release notes.
+## Phase 7 — Release & Packaging (Completed — Source & Spec Ready)
+- Diagnostic History browser (`gui/history.py`) and Reports export (`services/report_service.py`, `gui/reports.py`).
+- Full QA pass: 132 pytest passing, Ruff clean, MyPy strict clean across 81 files, 15-page GUI smoke test passing.
+- PyInstaller spec (`packaging/universal_obd2_scanner.spec`), release notes (`docs/release_notes.md`), and updated documentation.
+- Remaining before public binary release: live vehicle ECU testing across protocols + building/testing binaries on Linux, Windows, and macOS hosts.
 

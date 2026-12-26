@@ -20,7 +20,7 @@ class AboutPage(QWidget):
         root.addWidget(
             PageHeader(
                 f"About {__app_name__}",
-                f"Version {__version__} — Phase 5 (Complete Standard OBD-II Modes 01–0A, excl. 08)",
+                f"Version {__version__} — Phases 1–7 Complete (Fixture-Verified Release Candidate)",
             )
         )
 
@@ -29,7 +29,7 @@ class AboutPage(QWidget):
         info_label = QLabel(
             "Universal OBD2 Scanner is a modular Python + PySide6 desktop diagnostic application "
             "built on top of ELM327 USB-serial adapters.<br><br>"
-            "<b>Implemented Scope (Phases 1–5):</b><br>"
+            "<b>Implemented Scope (Phases 1–7):</b><br>"
             "• Cross-platform serial port enumeration &amp; auto-detection<br>"
             "• Thread-safe ELM327 command engine decoupled from PySerial<br>"
             "• Configurable initialization, capability probing &amp; voltage classification<br>"
@@ -44,7 +44,9 @@ class AboutPage(QWidget):
             "confirmed-only Mode 04 Clear DTC, SQLite database with migrations &amp; honest "
             "'Unknown DTC' fallback<br>"
             "• Advanced Diagnostics: Mode 05 (legacy O2), Mode 06 (On-board Monitoring Tests), "
-            "Mode 09 (VIN with ISO 3779 check digit, CalID, CVN, ECU Name) &amp; Mode 08 safety guard"
+            "Mode 09 (VIN with ISO 3779 check digit, CalID, CVN, ECU Name) &amp; Mode 08 guard<br>"
+            "• Opt-in read-only Manufacturer Plugin Architecture<br>"
+            "• Diagnostic History browser, JSON/Markdown/HTML Reports &amp; PyInstaller spec"
         )
         info_label.setWordWrap(True)
         info_layout.addWidget(info_label)

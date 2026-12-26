@@ -30,7 +30,7 @@ class DashboardPage(QWidget):
 
         header = PageHeader(
             "Dashboard",
-            "Phase 5 — ELM327, Protocols, Live Data, DTCs & Advanced Diagnostics",
+            "Universal OBD2 Scanner — ELM327 Diagnostics (Read-Only Default)",
         )
         root.addWidget(header)
 
@@ -112,8 +112,11 @@ class DashboardPage(QWidget):
             "<b>Phase 5 — Advanced Diagnostics (Implemented):</b> Modes 05 (O2 legacy), "
             "06 (On-board Monitoring Tests), 09 (VIN with ISO 3779 check, CalID, CVN, ECU Name), "
             "and documented safety guard disabling Mode 08.<br><br>"
-            "<b>Planned Phases (Not Yet Implemented):</b><br>"
-            "• Phase 6: Manufacturer-Specific Extensions (plugin architecture)<br><br>"
+            "<b>Phase 6 — Manufacturer Extensions (Framework Ready):</b> Opt-in read-only "
+            "plugin interface &amp; registry under <code>manufacturers/</code> (starts empty; "
+            "no unverified OEM claims).<br><br>"
+            "<b>Phase 7 — History, Reports &amp; Packaging (Implemented):</b> SQLite Diagnostic "
+            "History viewer, JSON/Markdown/HTML diagnostic reports, and PyInstaller spec.<br><br>"
             "<i>Note: Vehicle compatibility depends on protocol, ECU, model year, ELM327 hardware, "
             "and firmware version. ECU flashing, coding, actuation, and automatic DTC clearing are "
             "intentionally excluded for safety.</i>"

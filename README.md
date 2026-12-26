@@ -2,7 +2,7 @@
 
 Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapters using **Python 3** and **PySide6**.
 
-> **Current Stage:** Phase 5 — **Advanced Diagnostics** (built on Phases 1–4, `v0.1.0`)
+> **Current Stage:** `v0.1.0` — **Phases 1–7 Implemented** (Adapter-Verified on `/dev/ttyUSB0`; OBD-II services verified with unit-test fixtures)
 >
 > Vehicle compatibility is **not** guaranteed universally. Actual diagnostic support depends on the vehicle's ECU, model year, OBD-II protocol, ELM327 hardware, firmware version, and supported diagnostic services.
 
@@ -61,6 +61,13 @@ Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapt
 - **Mode 08 — Disabled Safety Guard** (`obd2/services/mode08.py`): documents and enforces why actuation/control commands remain disabled.
 - **Mode 09 — Vehicle Information** (`obd2/services/mode09.py` + `obd2/vin_decoder.py`): VIN (ISO-TP multi-frame + ISO 3779 check digit validation, without speculative make/model guessing), Calibration IDs, CVNs, and ECU names.
 - **GUI pages**: `Vehicle Info` (`gui/vehicle_info.py`) and `On-board Monitoring` (`gui/onboard_monitoring.py`).
+
+## Phase 6 & 7 Features
+
+- **Manufacturer Plugin Architecture** (`src/obdscanner/manufacturers/`): opt-in, read-only `ManufacturerPlugin` ABC and `ManufacturerRegistry` (starts empty; rejects non-read-only plugins).
+- **Diagnostic History** (`gui/history.py`): browse SQLite-persisted diagnostic sessions and DTC reads.
+- **Reports** (`services/report_service.py` + `gui/reports.py`): preview and export structured session reports in **JSON**, **Markdown**, and escaped **HTML**.
+- **Packaging**: cross-platform PyInstaller spec at `packaging/universal_obd2_scanner.spec`.
 
 ---
 
@@ -193,5 +200,6 @@ OBD_TEST_PORT=/dev/ttyUSB0 OBD_TEST_BAUD=38400 .venv/bin/pytest --run-hardware t
 - [OBD-II Modes](docs/obd2_modes.md)
 - [Test Report](docs/test_report.md)
 - [Known Limitations](docs/known_limitations.md)
+- [Release Notes](docs/release_notes.md)
 - [Development Roadmap](docs/development_roadmap.md)
 

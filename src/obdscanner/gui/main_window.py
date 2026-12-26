@@ -30,18 +30,25 @@ from obdscanner.gui.dashboard import DashboardPage
 from obdscanner.gui.dtc_viewer import TroubleCodesPage
 from obdscanner.gui.ecu_scan import EcuScanPage
 from obdscanner.gui.freeze_frame import FreezeFramePage
+from obdscanner.gui.history import DiagnosticHistoryPage
 from obdscanner.gui.live_data import LiveDataPage
 from obdscanner.gui.log_viewer import LogViewerPage
 from obdscanner.gui.onboard_monitoring import OnboardMonitoringPage
 from obdscanner.gui.readiness import ReadinessPage
+from obdscanner.gui.reports import ReportsPage
 from obdscanner.gui.settings import SettingsPage
 from obdscanner.gui.terminal import TerminalPage
 from obdscanner.gui.themes.theme_manager import get_stylesheet
 from obdscanner.gui.vehicle_info import VehicleInfoPage
 from obdscanner.gui.widgets.status_widgets import StatusBadge
 from obdscanner.gui.workers.adapter_worker import AdapterWorker
+from obdscanner.obd2.dtc_manager import DTCRecord
+from obdscanner.obd2.freeze_frame import FreezeFrameSnapshot
+from obdscanner.obd2.readiness import ReadinessReport
+from obdscanner.obd2.services.mode09 import VehicleInfoReport
 from obdscanner.protocols.base import ECUConnectionState
 from obdscanner.services.live_data_service import LiveDataService
+from obdscanner.services.report_service import DiagnosticReportData
 from obdscanner.utils.exceptions import ConfigurationError
 
 
@@ -77,11 +84,15 @@ class MainWindow(QMainWindow):
         self._dtc_repo = DTCRepository(self._db)
         self._history_repo = DiagnosticHistoryRepository(self._db)
         self._live_service = LiveDataService()
+        self._last_vehicle_info: VehicleInfoReport | None = None
+        self._last_dtcs: list[DTCRecord] = []
+        self._last_freeze_frame: FreezeFrameSnapshot | None = None
+        self._last_readiness: list[ReadinessReport] = []
         self._session.comm_log.set_max_entries(self._config.ui.max_log_entries)
         self._current_state = ConnectionState.DISCONNECTED
         self._busy = False
 
-        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 5")
+        self.setWindowTitle(f"{__app_name__} v{__version__}")
         self.resize(1180, 740)
         self.setMinimumSize(900, 600)
 
@@ -128,6 +139,8 @@ class MainWindow(QMainWindow):
             ("readiness", "Readiness Monitor"),
             ("monitoring", "On-board Monitoring"),
             ("terminal", "AT Terminal"),
+            ("history", "Diagnostic History"),
+            ("reports", "Reports"),
             ("logs", "Comm Logs"),
             ("settings", "Settings"),
             ("about", "About"),
@@ -189,6 +202,8 @@ class MainWindow(QMainWindow):
         self.readiness_page = ReadinessPage(theme=self._config.ui.theme)
         self.monitoring_page = OnboardMonitoringPage(theme=self._config.ui.theme)
         self.terminal_page = TerminalPage(self._session.comm_log)
+        self.history_page = DiagnosticHistoryPage(self._history_repo)
+        self.reports_page = ReportsPage(self._build_report_data)
         self.logs_page = LogViewerPage(self._session.comm_log)
         self.settings_page = SettingsPage(self._config)
         self.about_page = AboutPage()
@@ -204,6 +219,8 @@ class MainWindow(QMainWindow):
             ("readiness", self.readiness_page),
             ("monitoring", self.monitoring_page),
             ("terminal", self.terminal_page),
+            ("history", self.history_page),
+            ("reports", self.reports_page),
             ("logs", self.logs_page),
             ("settings", self.settings_page),
             ("about", self.about_page),
@@ -245,9 +262,7 @@ class MainWindow(QMainWindow):
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.theme_changed.connect(self.apply_theme)
 
-        self.statusBar().showMessage(
-            "Ready — Phase 5 (Advanced OBD-II Diagnostics: Modes 01–0A, excl. 08)"
-        )
+        self.statusBar().showMessage(f"Ready — {__app_name__} v{__version__}")
         self.navigate_to("dashboard")
 
     def _setup_worker(self) -> None:
@@ -283,11 +298,11 @@ class MainWindow(QMainWindow):
         self._worker.ecu_scan_completed.connect(self._on_ecu_scan_completed)
         self._worker.live_reading_received.connect(self.live_data_page.handle_reading)
         self._worker.live_polling_state_changed.connect(self.live_data_page.set_polling_state)
-        self._worker.dtcs_read_completed.connect(self.dtc_page.set_dtcs)
+        self._worker.dtcs_read_completed.connect(self._on_dtcs_read)
         self._worker.clear_dtcs_completed.connect(self.dtc_page.show_clear_result)
-        self._worker.freeze_frame_completed.connect(self.freeze_frame_page.set_snapshot)
-        self._worker.readiness_completed.connect(self.readiness_page.set_reports)
-        self._worker.vehicle_info_completed.connect(self.vehicle_info_page.set_report)
+        self._worker.freeze_frame_completed.connect(self._on_freeze_frame_read)
+        self._worker.readiness_completed.connect(self._on_readiness_read)
+        self._worker.vehicle_info_completed.connect(self._on_vehicle_info_read)
         self._worker.mode06_completed.connect(self.monitoring_page.set_mode06_report)
         self._worker.mode05_completed.connect(self.monitoring_page.set_mode05_report)
         self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
@@ -306,6 +321,10 @@ class MainWindow(QMainWindow):
         self._nav_buttons[key].setChecked(True)
         if key == "logs":
             self.logs_page.refresh()
+        elif key == "history":
+            self.history_page.refresh()
+        elif key == "reports":
+            self.reports_page.refresh_preview()
 
     def apply_theme(self, theme: str) -> None:
         self._config.ui.theme = "light" if theme == "light" else "dark"
@@ -462,6 +481,32 @@ class MainWindow(QMainWindow):
             save_config(self._config)
         except ConfigurationError as exc:
             self.statusBar().showMessage(f"Warning: could not persist settings: {exc}")
+
+    def _on_dtcs_read(self, records: list[DTCRecord]) -> None:
+        self._last_dtcs = list(records)
+        self.dtc_page.set_dtcs(records)
+
+    def _on_freeze_frame_read(self, snapshot: FreezeFrameSnapshot) -> None:
+        self._last_freeze_frame = snapshot
+        self.freeze_frame_page.set_snapshot(snapshot)
+
+    def _on_readiness_read(self, reports: list[ReadinessReport]) -> None:
+        self._last_readiness = list(reports)
+        self.readiness_page.set_reports(reports)
+
+    def _on_vehicle_info_read(self, report: VehicleInfoReport) -> None:
+        self._last_vehicle_info = report
+        self.vehicle_info_page.set_report(report)
+
+    def _build_report_data(self) -> DiagnosticReportData:
+        return DiagnosticReportData(
+            adapter_info=self._session.adapter_info,
+            vehicle_info=self._last_vehicle_info,
+            dtcs=list(self._last_dtcs),
+            freeze_frame=self._last_freeze_frame,
+            readiness_reports=list(self._last_readiness),
+            live_stats=self._live_service.stats_snapshot(),
+        )
 
     def _on_import_dtc_csv(self, filename: str) -> None:
         from pathlib import Path
