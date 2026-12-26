@@ -22,12 +22,17 @@ from obdscanner import __app_name__, __version__
 from obdscanner.adapter.base import AdapterInfo, ConnectionState, RawExchange, VoltageStatus
 from obdscanner.config import AppConfig, save_config
 from obdscanner.core.session_manager import SessionManager
+from obdscanner.database.connection import DatabaseManager
+from obdscanner.database.repositories import DiagnosticHistoryRepository, DTCRepository
 from obdscanner.gui.about import AboutPage
 from obdscanner.gui.connection import ConnectionPage
 from obdscanner.gui.dashboard import DashboardPage
+from obdscanner.gui.dtc_viewer import TroubleCodesPage
 from obdscanner.gui.ecu_scan import EcuScanPage
+from obdscanner.gui.freeze_frame import FreezeFramePage
 from obdscanner.gui.live_data import LiveDataPage
 from obdscanner.gui.log_viewer import LogViewerPage
+from obdscanner.gui.readiness import ReadinessPage
 from obdscanner.gui.settings import SettingsPage
 from obdscanner.gui.terminal import TerminalPage
 from obdscanner.gui.themes.theme_manager import get_stylesheet
@@ -50,17 +55,28 @@ class MainWindow(QMainWindow):
     _sig_start_live = Signal(list, int)
     _sig_pause_live = Signal(bool)
     _sig_stop_live = Signal()
+    _sig_read_dtcs = Signal()
+    _sig_clear_dtcs = Signal(bool)
+    _sig_read_ff = Signal()
+    _sig_read_readiness = Signal()
 
-    def __init__(self, config: AppConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig | None = None,
+        db_manager: DatabaseManager | None = None,
+    ) -> None:
         super().__init__()
         self._config = config or AppConfig()
         self._session = SessionManager()
+        self._db = db_manager or DatabaseManager()
+        self._dtc_repo = DTCRepository(self._db)
+        self._history_repo = DiagnosticHistoryRepository(self._db)
         self._live_service = LiveDataService()
         self._session.comm_log.set_max_entries(self._config.ui.max_log_entries)
         self._current_state = ConnectionState.DISCONNECTED
         self._busy = False
 
-        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 3")
+        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 4")
         self.resize(1180, 740)
         self.setMinimumSize(900, 600)
 
@@ -101,6 +117,9 @@ class MainWindow(QMainWindow):
             ("connection", "Connect Adapter"),
             ("ecu_scan", "ECU Scan"),
             ("live_data", "Live Data"),
+            ("dtc", "Trouble Codes"),
+            ("freeze_frame", "Freeze Frame"),
+            ("readiness", "Readiness Monitor"),
             ("terminal", "AT Terminal"),
             ("logs", "Comm Logs"),
             ("settings", "Settings"),
@@ -157,6 +176,9 @@ class MainWindow(QMainWindow):
         self.connection_page = ConnectionPage(self._config)
         self.ecu_scan_page = EcuScanPage(theme=self._config.ui.theme)
         self.live_data_page = LiveDataPage(self._live_service, theme=self._config.ui.theme)
+        self.dtc_page = TroubleCodesPage(theme=self._config.ui.theme)
+        self.freeze_frame_page = FreezeFramePage()
+        self.readiness_page = ReadinessPage(theme=self._config.ui.theme)
         self.terminal_page = TerminalPage(self._session.comm_log)
         self.logs_page = LogViewerPage(self._session.comm_log)
         self.settings_page = SettingsPage(self._config)
@@ -167,6 +189,9 @@ class MainWindow(QMainWindow):
             ("connection", self.connection_page),
             ("ecu_scan", self.ecu_scan_page),
             ("live_data", self.live_data_page),
+            ("dtc", self.dtc_page),
+            ("freeze_frame", self.freeze_frame_page),
+            ("readiness", self.readiness_page),
             ("terminal", self.terminal_page),
             ("logs", self.logs_page),
             ("settings", self.settings_page),
@@ -196,17 +221,26 @@ class MainWindow(QMainWindow):
         self.live_data_page.start_polling_requested.connect(self._sig_start_live.emit)
         self.live_data_page.pause_polling_requested.connect(self._sig_pause_live.emit)
         self.live_data_page.stop_polling_requested.connect(self._sig_stop_live.emit)
+        self.dtc_page.read_dtcs_requested.connect(self._sig_read_dtcs.emit)
+        self.dtc_page.clear_dtcs_requested.connect(self._sig_clear_dtcs.emit)
+        self.dtc_page.import_dtc_csv_requested.connect(self._on_import_dtc_csv)
+        self.freeze_frame_page.read_freeze_frame_requested.connect(self._sig_read_ff.emit)
+        self.readiness_page.read_readiness_requested.connect(self._sig_read_readiness.emit)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.theme_changed.connect(self.apply_theme)
 
         self.statusBar().showMessage(
-            "Ready — Phase 3 (ELM327 Engine, Protocol Layer & Live Data)"
+            "Ready — Phase 4 (ELM327, Protocols, Live Data, DTCs & Readiness)"
         )
         self.navigate_to("dashboard")
 
     def _setup_worker(self) -> None:
         self._worker_thread = QThread(self)
-        self._worker = AdapterWorker(self._session)
+        self._worker = AdapterWorker(
+            self._session,
+            dtc_repo=self._dtc_repo,
+            history_repo=self._history_repo,
+        )
         self._worker.moveToThread(self._worker_thread)
 
         # Outgoing commands (queued across threads)
@@ -219,6 +253,10 @@ class MainWindow(QMainWindow):
         self._sig_start_live.connect(self._worker.start_live_polling)
         self._sig_pause_live.connect(self._worker.set_live_polling_paused)
         self._sig_stop_live.connect(self._worker.stop_live_polling)
+        self._sig_read_dtcs.connect(self._worker.read_all_dtcs)
+        self._sig_clear_dtcs.connect(self._worker.clear_dtcs)
+        self._sig_read_ff.connect(self._worker.read_freeze_frame)
+        self._sig_read_readiness.connect(self._worker.read_readiness)
 
         # Incoming updates
         self._worker.state_changed.connect(self._on_state_changed)
@@ -226,6 +264,10 @@ class MainWindow(QMainWindow):
         self._worker.ecu_scan_completed.connect(self._on_ecu_scan_completed)
         self._worker.live_reading_received.connect(self.live_data_page.handle_reading)
         self._worker.live_polling_state_changed.connect(self.live_data_page.set_polling_state)
+        self._worker.dtcs_read_completed.connect(self.dtc_page.set_dtcs)
+        self._worker.clear_dtcs_completed.connect(self.dtc_page.show_clear_result)
+        self._worker.freeze_frame_completed.connect(self.freeze_frame_page.set_snapshot)
+        self._worker.readiness_completed.connect(self.readiness_page.set_reports)
         self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
         self._worker.exchange_recorded.connect(self._on_exchange_recorded)
         self._worker.detection_progress.connect(self.connection_page.show_detection_progress)
@@ -249,6 +291,8 @@ class MainWindow(QMainWindow):
         self.connection_page.set_theme(self._config.ui.theme)
         self.ecu_scan_page.set_theme(self._config.ui.theme)
         self.live_data_page.set_theme(self._config.ui.theme)
+        self.dtc_page.set_theme(self._config.ui.theme)
+        self.readiness_page.set_theme(self._config.ui.theme)
         next_label = "Light Theme" if self._config.ui.theme == "dark" else "Dark Theme"
         self.btn_theme_toggle.setText(f"Switch to {next_label}")
 
@@ -282,6 +326,9 @@ class MainWindow(QMainWindow):
         self.connection_page.set_connection_state(state, self._busy)
         self.ecu_scan_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.live_data_page.set_adapter_connected(state == ConnectionState.CONNECTED)
+        self.dtc_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
+        self.freeze_frame_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
+        self.readiness_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.terminal_page.set_connected(state == ConnectionState.CONNECTED, self._busy)
         if state != ConnectionState.CONNECTED:
             self.badge_ecu.set_status("ECU: Unknown", "neutral")
@@ -355,6 +402,15 @@ class MainWindow(QMainWindow):
         self.ecu_scan_page.set_adapter_connected(
             self._current_state == ConnectionState.CONNECTED, busy
         )
+        self.dtc_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
+        self.freeze_frame_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
+        self.readiness_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
         self.terminal_page.set_connected(self._current_state == ConnectionState.CONNECTED, busy)
         if message:
             self.statusBar().showMessage(message)
@@ -376,6 +432,24 @@ class MainWindow(QMainWindow):
         except ConfigurationError as exc:
             self.statusBar().showMessage(f"Warning: could not persist settings: {exc}")
 
+    def _on_import_dtc_csv(self, filename: str) -> None:
+        from pathlib import Path
+
+        path = Path(filename)
+        try:
+            count = self._dtc_repo.import_csv(
+                path,
+                source=path.name,
+                license_name="User-supplied",
+            )
+            QMessageBox.information(
+                self,
+                "DTC Database Updated",
+                f"Imported {count} DTC definition(s) from {path.name}.",
+            )
+        except OSError as exc:
+            QMessageBox.critical(self, "Import Failed", f"Could not import CSV:\n{exc}")
+
     def closeEvent(self, event: QCloseEvent) -> None:
         self._try_save_config()
         if self._worker_thread.isRunning():
@@ -388,5 +462,6 @@ class MainWindow(QMainWindow):
             )
             self._worker_thread.quit()
             self._worker_thread.wait(3000)
+        self._db.close()
         super().closeEvent(event)
 

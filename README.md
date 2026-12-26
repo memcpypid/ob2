@@ -2,7 +2,7 @@
 
 Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapters using **Python 3** and **PySide6**.
 
-> **Current Stage:** Phase 3 — **Live Data Engine** (built on Phases 1–2, `v0.1.0`)
+> **Current Stage:** Phase 4 — **DTC Diagnostics, Readiness & SQLite Database** (built on Phases 1–3, `v0.1.0`)
 >
 > Vehicle compatibility is **not** guaranteed universally. Actual diagnostic support depends on the vehicle's ECU, model year, OBD-II protocol, ELM327 hardware, firmware version, and supported diagnostic services.
 
@@ -40,6 +40,19 @@ Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapt
 - **PID Manager** (`obd2/pid_manager.py`): ties ECU-discovered supported PIDs to decodable definitions without assuming universal support.
 - **Adaptive Polling Scheduler & Live Data Service** (`services/live_data_service.py`): bounded ring buffer, min/max/current/error stats, non-blocking `QTimer`-driven round-robin polling on the worker `QThread`, latency-adaptive delay & failing-PID backoff, and **CSV export**.
 - **Live Data GUI page** (`gui/live_data.py` + `gui/widgets/gauge_widget.py`): PID selector (marking ECU-verified PIDs), 4 custom radial gauges, multi-curve real-time **PyQtGraph** line chart with Light/Dark theme support, min/max/current table, Pause/Resume/Stop/Clear, and Export CSV.
+
+## Phase 4 Features
+
+- **DTC decoding & classification** (`obd2/dtc_manager.py`): SAE J2012 2-byte decoder (`P`, `C`, `B`, `U`), CAN count-byte & legacy K-line payload parsing, and honest **`Unknown DTC`** fallback (no fabricated descriptions).
+- **OBD-II Services**:
+  - `mode02.py` — Mode 02 Freeze Frame trigger DTC (`020200`) & sensor snapshot decoding
+  - `mode03.py` — Mode 03 Stored DTCs
+  - `mode04.py` — Mode 04 Clear DTCs (refuses to run without explicit `user_confirmed=True`)
+  - `mode07.py` — Mode 07 Pending DTCs
+  - `mode0a.py` — Mode 0A Permanent DTCs
+- **Readiness Monitor decoding** (`obd2/readiness.py`): Mode 01 PID `0101` & `0141` MIL status, DTC count, Spark vs. Compression ignition monitors.
+- **SQLite database & migrations** (`database/connection.py`, `migrations/001_initial.sql`, `repositories.py`): WAL mode, `PRAGMA foreign_keys = ON`, idempotent SQL migrations, 11 core tables (`adapters`, `vehicles`, `ecu_modules`, `diagnostic_sessions`, `dtc_definitions`, `diagnostic_trouble_codes`, `freeze_frames`, `live_data_records`, `scan_results`, `adapter_logs`, `application_settings`), retention pruning, and licensed CSV import for `dtc_definitions`.
+- **GUI pages**: `Trouble Codes` (`gui/dtc_viewer.py`), `Freeze Frame` (`gui/freeze_frame.py`), and `Readiness Monitor` (`gui/readiness.py`).
 
 ---
 

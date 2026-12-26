@@ -12,8 +12,16 @@ from obdscanner.adapter.elm327 import ELM327Client
 from obdscanner.adapter.serial_transport import SerialTransport
 from obdscanner.config import Elm327Settings, SerialSettings
 from obdscanner.core.session_manager import SessionManager
+from obdscanner.database.repositories import DiagnosticHistoryRepository, DTCRepository
+from obdscanner.obd2.dtc_manager import DTCRecord
 from obdscanner.obd2.pid_manager import PIDManager
+from obdscanner.obd2.readiness import ReadinessService
+from obdscanner.obd2.services.mode0a import Mode0AService
 from obdscanner.obd2.services.mode01 import Mode01Service
+from obdscanner.obd2.services.mode02 import Mode02Service
+from obdscanner.obd2.services.mode03 import Mode03Service
+from obdscanner.obd2.services.mode04 import Mode04Service
+from obdscanner.obd2.services.mode07 import Mode07Service
 from obdscanner.protocols.base import ECUConnectionState
 from obdscanner.protocols.protocol_manager import ProtocolManager
 from obdscanner.services.live_data_service import AdaptivePollScheduler
@@ -31,6 +39,10 @@ class AdapterWorker(QObject):
     ecu_scan_completed = Signal(object, object)  # ProtocolDiscoveryResult, SupportedPIDsResult|None
     live_reading_received = Signal(object)  # DecodedPIDValue
     live_polling_state_changed = Signal(bool, bool)  # polling, paused
+    dtcs_read_completed = Signal(list)  # list[DTCRecord]
+    clear_dtcs_completed = Signal(bool, str)
+    freeze_frame_completed = Signal(object)  # FreezeFrameSnapshot
+    readiness_completed = Signal(list)  # list[ReadinessReport]
     adapter_info_updated = Signal(object)  # AdapterInfo | None
     exchange_recorded = Signal(object)  # RawExchange
     command_completed = Signal(object)  # RawExchange
@@ -39,9 +51,16 @@ class AdapterWorker(QObject):
     busy_changed = Signal(bool, str)
     error_occurred = Signal(str)
 
-    def __init__(self, session: SessionManager) -> None:
+    def __init__(
+        self,
+        session: SessionManager,
+        dtc_repo: DTCRepository | None = None,
+        history_repo: DiagnosticHistoryRepository | None = None,
+    ) -> None:
         super().__init__()
         self._session = session
+        self._dtc_repo = dtc_repo
+        self._history_repo = history_repo
         self._client: ELM327Client | None = None
         self._protocol_manager: ProtocolManager | None = None
         self._poll_timer = QTimer(self)
@@ -283,6 +302,86 @@ class AdapterWorker(QObject):
         if self._polling and not self._paused:
             delay_ms = self._scheduler.next_delay_ms(elapsed_ms)
             self._poll_timer.start(delay_ms)
+
+    @Slot()
+    def read_all_dtcs(self) -> None:
+        """Read Modes 03, 07, and 0A DTCs using local licensed DB lookup if available."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read DTCs: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Reading Stored, Pending, and Permanent DTCs...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            lookup = self._dtc_repo.lookup if self._dtc_repo is not None else None
+            records: list[DTCRecord] = []
+            records.extend(Mode03Service(proto_mgr, lookup=lookup).read_stored_dtcs())
+            records.extend(Mode07Service(proto_mgr, lookup=lookup).read_pending_dtcs())
+            records.extend(Mode0AService(proto_mgr, lookup=lookup).read_permanent_dtcs())
+            if self._history_repo is not None and records:
+                self._history_repo.save_dtcs(records)
+            self.dtcs_read_completed.emit(records)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot(bool)
+    def clear_dtcs(self, user_confirmed: bool) -> None:
+        """Execute Mode 04 only when explicit user confirmation is True."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot clear DTCs: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Clearing DTCs (Mode 04)...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            ok, message = Mode04Service(proto_mgr).clear_dtcs(user_confirmed=user_confirmed)
+            self.clear_dtcs_completed.emit(ok, message)
+        except OBDScannerError as exc:
+            self.clear_dtcs_completed.emit(False, str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def read_freeze_frame(self) -> None:
+        """Read Mode 02 Freeze Frame 0 snapshot."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read freeze frame: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Reading Freeze Frame (Mode 02)...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            snapshot = Mode02Service(proto_mgr).read_freeze_frame()
+            if self._history_repo is not None and snapshot.has_data:
+                self._history_repo.save_freeze_frame(snapshot)
+            self.freeze_frame_completed.emit(snapshot)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def read_readiness(self) -> None:
+        """Read Mode 01 PIDs 0x01 and 0x41 readiness monitors."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read readiness: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Reading Readiness Monitors (0101 / 0141)...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            reports = ReadinessService(proto_mgr).read_readiness()
+            self.readiness_completed.emit(reports)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
 
     @Slot(str, float)
     def send_at_command(self, command: str, timeout: float = 0.0) -> None:

@@ -30,7 +30,7 @@ class DashboardPage(QWidget):
 
         header = PageHeader(
             "Dashboard",
-            "Phase 3 — ELM327 Foundation, OBD-II Protocol Engine & Live Data (Read-Only)",
+            "Phase 4 — ELM327, Protocols, Live Data, DTCs & Readiness (Read-Only Default)",
         )
         root.addWidget(header)
 
@@ -68,6 +68,9 @@ class DashboardPage(QWidget):
         btn_live = QPushButton("Live Data")
         btn_live.clicked.connect(lambda: self.navigate_requested.emit("live_data"))
 
+        btn_dtc = QPushButton("Trouble Codes")
+        btn_dtc.clicked.connect(lambda: self.navigate_requested.emit("dtc"))
+
         btn_terminal = QPushButton("Open AT Terminal")
         btn_terminal.clicked.connect(lambda: self.navigate_requested.emit("terminal"))
 
@@ -80,6 +83,7 @@ class DashboardPage(QWidget):
         actions_layout.addWidget(btn_connect)
         actions_layout.addWidget(btn_scan)
         actions_layout.addWidget(btn_live)
+        actions_layout.addWidget(btn_dtc)
         actions_layout.addWidget(btn_terminal)
         actions_layout.addWidget(btn_logs)
         actions_layout.addWidget(btn_settings)
@@ -100,8 +104,12 @@ class DashboardPage(QWidget):
             "<b>Phase 3 — Live Data Engine (Implemented):</b> SAE J1979 PID decoder, "
             "adaptive non-blocking polling scheduler, radial gauges, PyQtGraph line charts, "
             "min/max/current table, pause/resume, and CSV export.<br><br>"
+            "<b>Phase 4 — DTC Diagnostics &amp; Readiness (Implemented):</b> "
+            "Modes 02 (Freeze Frame), 03 (Stored DTC), 07 (Pending DTC), "
+            "0A (Permanent DTC), Readiness Monitors (0101/0141), "
+            "confirmed-only Mode 04 Clear DTC, and SQLite database with migrations &amp; honest "
+            "'Unknown DTC' fallback.<br><br>"
             "<b>Planned Phases (Not Yet Implemented):</b><br>"
-            "• Phase 4: DTC Diagnostics (Modes 02, 03, 07, 0A, Readiness)<br>"
             "• Phase 5: Advanced Diagnostics (Modes 05, 06, 09, ISO-TP)<br>"
             "• Phase 6: Manufacturer-Specific Extensions (plugin architecture)<br><br>"
             "<i>Note: Vehicle compatibility depends on protocol, ECU, model year, ELM327 hardware, "

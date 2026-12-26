@@ -22,11 +22,13 @@
 - Adaptive non-blocking `QTimer` polling scheduler running on worker `QThread`.
 - Real-time PyQtGraph line charts, radial gauges (`AnalogGaugeWidget`), min/max/current table, pause/resume, bounded buffer, and CSV export (`services/live_data_service.py`, `gui/live_data.py`).
 
-## Phase 4 — DTC Diagnostics & Readiness
+## Phase 4 — DTC Diagnostics & Readiness (Completed — Unit & GUI Tested)
 - Modes 02 (Freeze Frame), 03 (Stored DTC), 07 (Pending DTC), 0A (Permanent DTC).
-- Readiness monitor decoding (`0101` / `0141`).
-- SQLite database schema & migrations; properly sourced and licensed local DTC database (`Unknown DTC` fallback).
-- Mode 04 (Clear DTC) only with explicit user confirmation dialog explaining readiness reset effects.
+- Readiness monitor decoding (`0101` / `0141`) for Spark & Compression engines.
+- SQLite database schema, WAL mode, foreign keys, idempotent migrations, repositories, and retention pruning (`src/obdscanner/database/`).
+- Honest `Unknown DTC` fallback + licensed CSV import for `dtc_definitions` (no fabricated descriptions).
+- Mode 04 (Clear DTC) strictly gated by explicit user confirmation dialog explaining readiness reset effects.
+- GUI pages: `Trouble Codes`, `Freeze Frame`, and `Readiness Monitor`.
 
 ## Phase 5 — Advanced Diagnostics
 - Mode 05 (O2 sensor monitoring, protocol-dependent).

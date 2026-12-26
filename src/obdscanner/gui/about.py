@@ -20,7 +20,7 @@ class AboutPage(QWidget):
         root.addWidget(
             PageHeader(
                 f"About {__app_name__}",
-                f"Version {__version__} — Phase 3 (ELM327, Protocol Engine & Live Data)",
+                f"Version {__version__} — Phase 4 (ELM327, Protocols, Live Data & DTCs)",
             )
         )
 
@@ -29,7 +29,7 @@ class AboutPage(QWidget):
         info_label = QLabel(
             "Universal OBD2 Scanner is a modular Python + PySide6 desktop diagnostic application "
             "built on top of ELM327 USB-serial adapters.<br><br>"
-            "<b>Implemented Scope (Phases 1–3):</b><br>"
+            "<b>Implemented Scope (Phases 1–4):</b><br>"
             "• Cross-platform serial port enumeration &amp; auto-detection<br>"
             "• Thread-safe ELM327 command engine decoupled from PySerial<br>"
             "• Configurable initialization, capability probing &amp; voltage classification<br>"
@@ -39,7 +39,10 @@ class AboutPage(QWidget):
             "ISO 9141-2, ISO 14230 KWP2000, J1850 PWM/VPW, NRC 0x7F decoding<br>"
             "• ECU Scan page with 0100 validation probe &amp; Mode 01 supported PID discovery<br>"
             "• Live Data Engine: SAE J1979 PID decoder, adaptive polling scheduler, "
-            "radial gauges, PyQtGraph line charts, min/max/current table &amp; CSV export"
+            "radial gauges, PyQtGraph line charts, min/max/current table &amp; CSV export<br>"
+            "• DTC Diagnostics &amp; Readiness: Modes 02, 03, 07, 0A, Readiness (0101/0141), "
+            "confirmed-only Mode 04 Clear DTC, SQLite database with migrations &amp; honest "
+            "'Unknown DTC' fallback"
         )
         info_label.setWordWrap(True)
         info_layout.addWidget(info_label)

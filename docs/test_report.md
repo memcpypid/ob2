@@ -1,4 +1,4 @@
-# Test Report — Phases 1–3
+# Test Report — Phases 1–4
 
 **Date:** 2026-12-27  
 **Environment:** Linux, Python 3.10.12, `.venv`  
@@ -14,24 +14,20 @@ Command executed:
 
 | Suite | Passed | Failed | Skipped | Duration |
 |---|---:|---:|---:|---:|
-| Unit Tests (`tests/unit/`) | 106 | 0 | 0 | — |
+| Unit Tests (`tests/unit/`) | 122 | 0 | 0 | — |
 | Hardware Integration (`tests/integration/`) | 2 | 0 | 0 | — |
-| **Total** | **108** | **0** | **0** | **2.46 s** |
+| **Total** | **124** | **0** | **0** | **2.59 s** |
 
-New Phase 3 unit test coverage (`test_pid_decoder_and_live_data.py`, 19 tests):
-- SAE J1979 decoding formulas across 14 core PIDs (Load, Coolant, STFT/LTFT, Fuel Pressure, MAP, RPM, Speed, Timing Advance, Intake Temp, MAF, Throttle, Control Module Voltage, Fuel Rate).
-- O2 sensor voltage + STFT decoding (including `0xFF` = `STFT: N/A`).
-- Graceful failure on truncated payloads and unimplemented PIDs.
-- `PIDManager` single-PID read & `NO DATA` error handling.
-- `AdaptivePollScheduler` round-robin ordering, latency-bounded gap calculation, and failing-PID backoff.
-- `LiveDataService` bounded ring buffer, bounded chart series, min/max/current/error statistics, and CSV export.
+New Phase 4 unit test coverage (16 new tests):
+- `test_dtc_and_modes.py` (13 tests): SAE J2012 DTC pair decoding (`P`/`C`/`B`/`U`, `P1xxx`, `0000` padding), category classification, CAN count-byte & legacy K-line payload parsing, Modes 03/07/0A with known lookup & `Unknown DTC` fallback, Mode 04 refusing execution without `user_confirmed=True`, Mode 02 Freeze Frame snapshot decoding, Readiness Spark & Compression decoding, and `0101`+`0141` merging.
+- `test_database.py` (3 tests): idempotent migrations with `PRAGMA foreign_keys = ON` and all 11 core tables, empty default DTC repo + licensed CSV import + upsert, diagnostic session/DTC/freeze-frame/scan persistence, and `live_data_records` retention pruning.
 
 ## 2. Static Analysis & Code Quality
 
 | Check | Command | Result |
 |---|---|---|
 | Ruff Linter | `.venv/bin/ruff check src tests app.py` | **All checks passed** |
-| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 53 source files** |
+| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 68 source files** |
 
 ## 3. Physical Hardware Verification
 
@@ -40,13 +36,11 @@ New Phase 3 unit test coverage (`test_pid_decoder_and_live_data.py`, 19 tests):
 
 Verified adapter-side:
 - `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATAT1`, `ATI`, `AT@1`, `ATDP`, `ATDPN`, `ATRV` succeed cleanly.
-- `ATCS` returns `?` (`unknown_command`), accurately reflected by capability probing.
+- `ATCS` returns `?` (`unknown_command`), accurately captured by capability probing.
 
 ## 4. GUI Headless Smoke Test (`QT_QPA_PLATFORM=offscreen`)
 
-- Verified `pyqtgraph` is active (`_HAS_PYQTGRAPH is True`).
-- Instantiated `MainWindow` with all 8 pages (`dashboard`, `connection`, `ecu_scan`, `live_data`, `terminal`, `logs`, `settings`, `about`).
-- Switched Light ↔ Dark themes (updating `ConnectionPage`, `EcuScanPage`, `LiveDataPage` chart axes/background, and `AnalogGaugeWidget`).
-- Fed live RPM and Coolant Temp readings through `LiveDataPage.handle_reading()` updating gauges, PyQtGraph curves, and min/max/current table.
-- Closed cleanly via thread-safe `BlockingQueuedConnection` disconnect and timer shutdown.
+- Instantiated `MainWindow(db_manager=DatabaseManager(':memory:'))` with all 11 pages (`dashboard`, `connection`, `ecu_scan`, `live_data`, `dtc`, `freeze_frame`, `readiness`, `terminal`, `logs`, `settings`, `about`).
+- Switched Light ↔ Dark themes across theme-aware pages.
+- Populated `TroubleCodesPage`, `FreezeFramePage`, and `ReadinessPage` with realistic records and closed cleanly via thread-safe `BlockingQueuedConnection` disconnect + DB close.
 - Result: **PASSED**.
