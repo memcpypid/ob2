@@ -197,7 +197,7 @@ PID_DEFINITIONS: dict[int, PIDDefinition] = {
     ),
     0x33: PIDDefinition(0x33, "Barometric Pressure", "kPa", 1, 0.0, 255.0, _raw_a, 0, "Air"),
     0x42: PIDDefinition(
-        0x42, "Control Module Voltage", "V", 2, 0.0, 65.535, _control_voltage, 2, "Electrical"
+        0x42, "Control Module Voltage", "V", 2, 8.0, 18.0, _control_voltage, 2, "Electrical"
     ),
     0x43: PIDDefinition(
         0x43, "Absolute Load Value", "%", 2, 0.0, 25700.0, _abs_load, 1, "Engine"
