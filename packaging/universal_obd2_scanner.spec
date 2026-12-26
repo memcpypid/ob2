@@ -12,6 +12,7 @@ a = Analysis(
     binaries=[],
     datas=[
         (str(ROOT / "src" / "obdscanner" / "database" / "migrations"), "obdscanner/database/migrations"),
+        (str(ROOT / "src" / "obdscanner" / "obd2" / "data"), "obdscanner/obd2/data"),
     ],
     hiddenimports=[
         "serial.tools.list_ports",

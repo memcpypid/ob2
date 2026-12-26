@@ -39,6 +39,7 @@ class ISO15765Protocol(OBDProtocol):
         indexed = parse_elm_indexed_multiframe(cleaned)
         if indexed is not None:
             result.errors.extend(indexed.errors)
+            result.warnings.extend(indexed.warnings)
             for ecu, payload in indexed.messages.items():
                 result.payload_by_ecu[ecu] = payload
                 result.frames.append(

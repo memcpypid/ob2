@@ -43,6 +43,7 @@ class AdapterWorker(QObject):
     live_reading_received = Signal(object)  # DecodedPIDValue
     live_polling_state_changed = Signal(bool, bool)  # polling, paused
     dtcs_read_completed = Signal(list)  # list[DTCRecord]
+    dtc_warnings_updated = Signal(list)  # list[str]
     clear_dtcs_completed = Signal(bool, str)
     freeze_frame_completed = Signal(object)  # FreezeFrameSnapshot
     readiness_completed = Signal(list)  # list[ReadinessReport]
@@ -67,6 +68,7 @@ class AdapterWorker(QObject):
         self._session = session
         self._dtc_repo = dtc_repo
         self._history_repo = history_repo
+        self._session_id: int | None = None
         self._client: ELM327Client | None = None
         self._protocol_manager: ProtocolManager | None = None
         self._poll_timer = QTimer(self)
@@ -121,6 +123,12 @@ class AdapterWorker(QObject):
 
             info = client.initialize(elm_settings)
             self._session.set_adapter_info(info)
+            if self._history_repo is not None:
+                self._session_id = self._history_repo.create_session(
+                    protocol_name=info.protocol.name if info.protocol else "",
+                    protocol_code=info.protocol.code if info.protocol else "",
+                    notes=f"{info.firmware_version} on {port} @ {baudrate}",
+                )
             self._session.set_state(ConnectionState.CONNECTED)
             self.adapter_info_updated.emit(info)
             self.state_changed.emit(
@@ -322,11 +330,17 @@ class AdapterWorker(QObject):
             self._protocol_manager = proto_mgr
             lookup = self._dtc_repo.lookup if self._dtc_repo is not None else None
             records: list[DTCRecord] = []
+            warnings: list[str] = []
             records.extend(Mode03Service(proto_mgr, lookup=lookup).read_stored_dtcs())
             records.extend(Mode07Service(proto_mgr, lookup=lookup).read_pending_dtcs())
-            records.extend(Mode0AService(proto_mgr, lookup=lookup).read_permanent_dtcs())
+            perm_recs, perm_warnings = Mode0AService(
+                proto_mgr, lookup=lookup
+            ).read_permanent_dtcs_with_warnings()
+            records.extend(perm_recs)
+            warnings.extend(perm_warnings)
             if self._history_repo is not None and records:
-                self._history_repo.save_dtcs(records)
+                self._history_repo.save_dtcs(records, session_id=self._session_id)
+            self.dtc_warnings_updated.emit(warnings)
             self.dtcs_read_completed.emit(records)
         except OBDScannerError as exc:
             self.error_occurred.emit(str(exc))
@@ -364,7 +378,7 @@ class AdapterWorker(QObject):
             self._protocol_manager = proto_mgr
             snapshot = Mode02Service(proto_mgr).read_freeze_frame()
             if self._history_repo is not None and snapshot.has_data:
-                self._history_repo.save_freeze_frame(snapshot)
+                self._history_repo.save_freeze_frame(snapshot, session_id=self._session_id)
             self.freeze_frame_completed.emit(snapshot)
         except OBDScannerError as exc:
             self.error_occurred.emit(str(exc))
@@ -498,6 +512,7 @@ class AdapterWorker(QObject):
     def _close_existing(self) -> None:
         self.stop_live_polling()
         self._protocol_manager = None
+        self._session_id = None
         if self._client is not None:
             try:
                 self._client.disconnect()

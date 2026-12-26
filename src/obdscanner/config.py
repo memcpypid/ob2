@@ -35,7 +35,7 @@ class Elm327Settings:
     disable_echo_ate0: bool = True
     disable_linefeeds_atl0: bool = True
     disable_spaces_ats0: bool = True
-    show_headers_ath1: bool = False
+    show_headers_ath1: bool = True  # Recommended for accurate multi-ECU CAN separation
     adaptive_timing_mode: int = 1  # 0=off, 1=auto1, 2=auto2
     query_protocol: bool = True
     query_voltage: bool = True

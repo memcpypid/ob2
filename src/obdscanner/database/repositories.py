@@ -18,11 +18,107 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-class DTCRepository:
-    """Local DTC definition lookup and licensed CSV importer (no fabricated text)."""
+DEFAULT_DTC_SEED_PATH = (
+    Path(__file__).resolve().parent.parent / "obd2" / "data" / "generic_dtcs.json"
+)
 
-    def __init__(self, db: DatabaseManager) -> None:
+
+class DTCRepository:
+    """Local DTC definition lookup, built-in SAE J2012 seed, and CSV importer."""
+
+    def __init__(self, db: DatabaseManager, auto_seed: bool = False) -> None:
         self._db = db
+        if auto_seed:
+            self.seed_builtin_generic_dtcs()
+
+    def seed_builtin_generic_dtcs(self, seed_path: Path = DEFAULT_DTC_SEED_PATH) -> int:
+        """Load built-in generic SAE J2012 definitions using INSERT OR IGNORE.
+
+        Never overwrites user-imported or custom definitions.
+        Returns number of newly inserted rows.
+        """
+        if not seed_path.exists():
+            return 0
+        payload = json.loads(seed_path.read_text(encoding="utf-8"))
+        source = str(payload.get("source", "SAE J2012 Standard Generic OBD-II Reference"))
+        license_name = str(payload.get("license", ""))
+        codes = payload.get("codes", [])
+        if not isinstance(codes, list):
+            return 0
+
+        conn = self._db.connect()
+        try:
+            before = int(
+                conn.execute("SELECT COUNT(*) AS cnt FROM dtc_definitions").fetchone()["cnt"]
+            )
+            rows: list[tuple[str, str, str, str, str, str, str]] = []
+            for entry in codes:
+                if not isinstance(entry, dict):
+                    continue
+                code = str(entry.get("code", "")).strip().upper()
+                desc = str(entry.get("description", "")).strip()
+                if not code or not desc:
+                    continue
+                cat = str(entry.get("category", "")).strip() or classify_dtc_category(code)
+                meaning = str(entry.get("possible_meaning", "")).strip()
+                notes = str(entry.get("diagnostic_notes", "")).strip()
+                rows.append((code, cat, desc, meaning, notes, source, license_name))
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO dtc_definitions (
+                    code, category, description, possible_meaning,
+                    diagnostic_notes, source, license
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.commit()
+            after = int(
+                conn.execute("SELECT COUNT(*) AS cnt FROM dtc_definitions").fetchone()["cnt"]
+            )
+            return max(0, after - before)
+        finally:
+            self._close_if_needed(conn)
+
+    def search(self, query: str = "", limit: int = 200) -> list[DTCDefinition]:
+        """Search local DTC dictionary by code prefix or keyword."""
+        cleaned = query.strip()
+        conn = self._db.connect()
+        try:
+            if not cleaned:
+                rows = conn.execute(
+                    """
+                    SELECT code, category, description, possible_meaning, diagnostic_notes, source
+                    FROM dtc_definitions ORDER BY code ASC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                pattern = f"%{cleaned}%"
+                rows = conn.execute(
+                    """
+                    SELECT code, category, description, possible_meaning, diagnostic_notes, source
+                    FROM dtc_definitions
+                    WHERE code LIKE ? OR description LIKE ? OR category LIKE ?
+                          OR possible_meaning LIKE ?
+                    ORDER BY code ASC LIMIT ?
+                    """,
+                    (pattern, pattern, pattern, pattern, limit),
+                ).fetchall()
+            return [
+                DTCDefinition(
+                    code=str(r["code"]),
+                    category=str(r["category"]),
+                    description=str(r["description"]),
+                    possible_meaning=str(r["possible_meaning"] or ""),
+                    diagnostic_notes=str(r["diagnostic_notes"] or ""),
+                    source=str(r["source"]),
+                )
+                for r in rows
+            ]
+        finally:
+            self._close_if_needed(conn)
 
     def lookup(self, code: str) -> DTCDefinition | None:
         """Look up a DTC definition by normalized uppercase code."""

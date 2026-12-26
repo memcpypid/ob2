@@ -81,7 +81,7 @@ class MainWindow(QMainWindow):
         self._config = config or AppConfig()
         self._session = SessionManager()
         self._db = db_manager or DatabaseManager()
-        self._dtc_repo = DTCRepository(self._db)
+        self._dtc_repo = DTCRepository(self._db, auto_seed=True)
         self._history_repo = DiagnosticHistoryRepository(self._db)
         self._live_service = LiveDataService()
         self._last_vehicle_info: VehicleInfoReport | None = None
@@ -197,7 +197,7 @@ class MainWindow(QMainWindow):
         self.vehicle_info_page = VehicleInfoPage()
         self.ecu_scan_page = EcuScanPage(theme=self._config.ui.theme)
         self.live_data_page = LiveDataPage(self._live_service, theme=self._config.ui.theme)
-        self.dtc_page = TroubleCodesPage(theme=self._config.ui.theme)
+        self.dtc_page = TroubleCodesPage(theme=self._config.ui.theme, dtc_repo=self._dtc_repo)
         self.freeze_frame_page = FreezeFramePage()
         self.readiness_page = ReadinessPage(theme=self._config.ui.theme)
         self.monitoring_page = OnboardMonitoringPage(theme=self._config.ui.theme)
@@ -299,6 +299,7 @@ class MainWindow(QMainWindow):
         self._worker.live_reading_received.connect(self.live_data_page.handle_reading)
         self._worker.live_polling_state_changed.connect(self.live_data_page.set_polling_state)
         self._worker.dtcs_read_completed.connect(self._on_dtcs_read)
+        self._worker.dtc_warnings_updated.connect(self.dtc_page.set_warnings)
         self._worker.clear_dtcs_completed.connect(self.dtc_page.show_clear_result)
         self._worker.freeze_frame_completed.connect(self._on_freeze_frame_read)
         self._worker.readiness_completed.connect(self._on_readiness_read)
@@ -518,6 +519,7 @@ class MainWindow(QMainWindow):
                 source=path.name,
                 license_name="User-supplied",
             )
+            self.dtc_page.refresh_dictionary()
             QMessageBox.information(
                 self,
                 "DTC Database Updated",

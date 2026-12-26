@@ -36,6 +36,7 @@ class ISOTPReassemblyResult:
     messages: dict[str, bytes] = field(default_factory=dict)
     incomplete_ecus: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def get_frame_type(data: bytes) -> ISOTPFrameType:
@@ -144,6 +145,15 @@ class ISOTPReassembler:
         )
 
 
+def _strip_optional_sf_length(data: bytes) -> bytes:
+    """Strip a leading ISO-TP Single Frame length byte when it matches length."""
+    if len(data) >= 3 and (data[0] & 0xF0) == 0x00:
+        sf_len = data[0] & 0x0F
+        if 1 <= sf_len <= 7 and sf_len == len(data) - 1:
+            return data[1:]
+    return data
+
+
 def parse_elm_indexed_multiframe(
     lines: list[str],
     default_ecu_prefix: str = "ECU",
@@ -157,6 +167,12 @@ def parse_elm_indexed_multiframe(
         1: 43 4D 38 32 36 33 33
         2: 41 30 30 34 33 35 32
 
+    Also defends against mixed multi-ECU ``ATH0`` responses produced by some
+    ELM327 v1.5 clones (e.g., ``430203272009`` followed by ``1: 04430125442009``
+    or ``0: 470300120327`` followed by ``47012544``). Unprefixed lines are
+    preserved as standalone ECU payloads instead of being dropped or fused into
+    a multi-frame buffer.
+
     Returns ``None`` if no ``N:`` indexed lines are present.
     """
     if not any(_INDEXED_LINE_RE.match(line.strip()) for line in lines):
@@ -165,18 +181,23 @@ def parse_elm_indexed_multiframe(
     messages: dict[str, bytes] = {}
     incomplete: list[str] = []
     errors: list[str] = []
+    warnings: list[str] = []
 
     current_len: int | None = None
     current_data = bytearray()
     current_index = 0
     ecu_counter = 0
 
+    def _next_key() -> str:
+        nonlocal ecu_counter
+        ecu_counter += 1
+        return default_ecu_prefix if ecu_counter == 1 else f"{default_ecu_prefix}_{ecu_counter}"
+
     def _flush() -> None:
-        nonlocal current_len, current_data, current_index, ecu_counter
+        nonlocal current_len, current_data, current_index
         if not current_data:
             return
-        ecu_counter += 1
-        key = default_ecu_prefix if ecu_counter == 1 else f"{default_ecu_prefix}_{ecu_counter}"
+        key = _next_key()
         if current_len is not None:
             if len(current_data) < current_len:
                 incomplete.append(key)
@@ -186,7 +207,7 @@ def parse_elm_indexed_multiframe(
                 )
             messages[key] = bytes(current_data[:current_len])
         else:
-            messages[key] = bytes(current_data)
+            messages[key] = _strip_optional_sf_length(bytes(current_data))
         current_len = None
         current_data = bytearray()
         current_index = 0
@@ -206,19 +227,50 @@ def parse_elm_indexed_multiframe(
             if chunk is None:
                 errors.append(f"Invalid hex bytes in multi-frame line '{stripped}'.")
                 continue
+
+            # Detect clone ATH0 quirk: a standalone single-frame ECU reply
+            # mistakenly prefixed with '1:' (e.g., '1: 06410098188013' or '1: 04430125442009').
+            if (
+                current_len is None
+                and frame_idx > 0
+                and len(chunk) >= 3
+                and (chunk[0] & 0xF0) == 0x00
+                and 1 <= (chunk[0] & 0x0F) <= len(chunk) - 1
+                and chunk[1] in (0x41, 0x42, 0x43, 0x47, 0x49, 0x4A)
+            ):
+                _flush()
+                sf_len = chunk[0] & 0x0F
+                messages[_next_key()] = chunk[1 : 1 + sf_len]
+                warnings.append(
+                    "Detected interleaved ATH0 multi-ECU CAN frames; enable ATH1 in Settings "
+                    "for reliable per-ECU decoding."
+                )
+                continue
+
             if frame_idx == 0 and current_data:
                 _flush()
             if frame_idx != current_index:
                 errors.append(
-                    f"Multi-frame index mismatch (expected {current_index}, got {frame_idx})."
+                    f"Multi-frame index mismatch (expected {current_index}, got {frame_idx}). "
+                    "Enable ATH1 in Settings if multiple ECUs are responding."
                 )
             current_data.extend(chunk)
             current_index = (frame_idx + 1) & 0x0F
+            continue
+
+        # Unprefixed hex line mixed alongside indexed lines -> separate ECU frame
+        standalone = parse_hex_bytes(stripped)
+        if standalone is not None:
+            _flush()
+            messages[_next_key()] = _strip_optional_sf_length(standalone)
+        else:
+            errors.append(f"Unparseable line in multi-frame response: '{stripped}'.")
 
     _flush()
     return ISOTPReassemblyResult(
         messages=messages,
         incomplete_ecus=incomplete,
         errors=errors,
+        warnings=warnings,
     )
 
