@@ -32,10 +32,12 @@ from obdscanner.gui.ecu_scan import EcuScanPage
 from obdscanner.gui.freeze_frame import FreezeFramePage
 from obdscanner.gui.live_data import LiveDataPage
 from obdscanner.gui.log_viewer import LogViewerPage
+from obdscanner.gui.onboard_monitoring import OnboardMonitoringPage
 from obdscanner.gui.readiness import ReadinessPage
 from obdscanner.gui.settings import SettingsPage
 from obdscanner.gui.terminal import TerminalPage
 from obdscanner.gui.themes.theme_manager import get_stylesheet
+from obdscanner.gui.vehicle_info import VehicleInfoPage
 from obdscanner.gui.widgets.status_widgets import StatusBadge
 from obdscanner.gui.workers.adapter_worker import AdapterWorker
 from obdscanner.protocols.base import ECUConnectionState
@@ -59,6 +61,9 @@ class MainWindow(QMainWindow):
     _sig_clear_dtcs = Signal(bool)
     _sig_read_ff = Signal()
     _sig_read_readiness = Signal()
+    _sig_read_vehicle_info = Signal()
+    _sig_read_mode06 = Signal()
+    _sig_read_mode05 = Signal()
 
     def __init__(
         self,
@@ -76,7 +81,7 @@ class MainWindow(QMainWindow):
         self._current_state = ConnectionState.DISCONNECTED
         self._busy = False
 
-        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 4")
+        self.setWindowTitle(f"{__app_name__} v{__version__} — Phase 5")
         self.resize(1180, 740)
         self.setMinimumSize(900, 600)
 
@@ -115,11 +120,13 @@ class MainWindow(QMainWindow):
         nav_items = [
             ("dashboard", "Dashboard"),
             ("connection", "Connect Adapter"),
+            ("vehicle_info", "Vehicle Info"),
             ("ecu_scan", "ECU Scan"),
             ("live_data", "Live Data"),
             ("dtc", "Trouble Codes"),
             ("freeze_frame", "Freeze Frame"),
             ("readiness", "Readiness Monitor"),
+            ("monitoring", "On-board Monitoring"),
             ("terminal", "AT Terminal"),
             ("logs", "Comm Logs"),
             ("settings", "Settings"),
@@ -174,11 +181,13 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.dashboard_page = DashboardPage()
         self.connection_page = ConnectionPage(self._config)
+        self.vehicle_info_page = VehicleInfoPage()
         self.ecu_scan_page = EcuScanPage(theme=self._config.ui.theme)
         self.live_data_page = LiveDataPage(self._live_service, theme=self._config.ui.theme)
         self.dtc_page = TroubleCodesPage(theme=self._config.ui.theme)
         self.freeze_frame_page = FreezeFramePage()
         self.readiness_page = ReadinessPage(theme=self._config.ui.theme)
+        self.monitoring_page = OnboardMonitoringPage(theme=self._config.ui.theme)
         self.terminal_page = TerminalPage(self._session.comm_log)
         self.logs_page = LogViewerPage(self._session.comm_log)
         self.settings_page = SettingsPage(self._config)
@@ -187,11 +196,13 @@ class MainWindow(QMainWindow):
         pages = [
             ("dashboard", self.dashboard_page),
             ("connection", self.connection_page),
+            ("vehicle_info", self.vehicle_info_page),
             ("ecu_scan", self.ecu_scan_page),
             ("live_data", self.live_data_page),
             ("dtc", self.dtc_page),
             ("freeze_frame", self.freeze_frame_page),
             ("readiness", self.readiness_page),
+            ("monitoring", self.monitoring_page),
             ("terminal", self.terminal_page),
             ("logs", self.logs_page),
             ("settings", self.settings_page),
@@ -226,11 +237,16 @@ class MainWindow(QMainWindow):
         self.dtc_page.import_dtc_csv_requested.connect(self._on_import_dtc_csv)
         self.freeze_frame_page.read_freeze_frame_requested.connect(self._sig_read_ff.emit)
         self.readiness_page.read_readiness_requested.connect(self._sig_read_readiness.emit)
+        self.vehicle_info_page.read_vehicle_info_requested.connect(
+            self._sig_read_vehicle_info.emit
+        )
+        self.monitoring_page.read_mode06_requested.connect(self._sig_read_mode06.emit)
+        self.monitoring_page.read_mode05_requested.connect(self._sig_read_mode05.emit)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.theme_changed.connect(self.apply_theme)
 
         self.statusBar().showMessage(
-            "Ready — Phase 4 (ELM327, Protocols, Live Data, DTCs & Readiness)"
+            "Ready — Phase 5 (Advanced OBD-II Diagnostics: Modes 01–0A, excl. 08)"
         )
         self.navigate_to("dashboard")
 
@@ -257,6 +273,9 @@ class MainWindow(QMainWindow):
         self._sig_clear_dtcs.connect(self._worker.clear_dtcs)
         self._sig_read_ff.connect(self._worker.read_freeze_frame)
         self._sig_read_readiness.connect(self._worker.read_readiness)
+        self._sig_read_vehicle_info.connect(self._worker.read_vehicle_info)
+        self._sig_read_mode06.connect(self._worker.read_mode06)
+        self._sig_read_mode05.connect(self._worker.read_mode05)
 
         # Incoming updates
         self._worker.state_changed.connect(self._on_state_changed)
@@ -268,6 +287,9 @@ class MainWindow(QMainWindow):
         self._worker.clear_dtcs_completed.connect(self.dtc_page.show_clear_result)
         self._worker.freeze_frame_completed.connect(self.freeze_frame_page.set_snapshot)
         self._worker.readiness_completed.connect(self.readiness_page.set_reports)
+        self._worker.vehicle_info_completed.connect(self.vehicle_info_page.set_report)
+        self._worker.mode06_completed.connect(self.monitoring_page.set_mode06_report)
+        self._worker.mode05_completed.connect(self.monitoring_page.set_mode05_report)
         self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
         self._worker.exchange_recorded.connect(self._on_exchange_recorded)
         self._worker.detection_progress.connect(self.connection_page.show_detection_progress)
@@ -293,6 +315,7 @@ class MainWindow(QMainWindow):
         self.live_data_page.set_theme(self._config.ui.theme)
         self.dtc_page.set_theme(self._config.ui.theme)
         self.readiness_page.set_theme(self._config.ui.theme)
+        self.monitoring_page.set_theme(self._config.ui.theme)
         next_label = "Light Theme" if self._config.ui.theme == "dark" else "Dark Theme"
         self.btn_theme_toggle.setText(f"Switch to {next_label}")
 
@@ -329,6 +352,8 @@ class MainWindow(QMainWindow):
         self.dtc_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.freeze_frame_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.readiness_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
+        self.vehicle_info_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
+        self.monitoring_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.terminal_page.set_connected(state == ConnectionState.CONNECTED, self._busy)
         if state != ConnectionState.CONNECTED:
             self.badge_ecu.set_status("ECU: Unknown", "neutral")
@@ -409,6 +434,12 @@ class MainWindow(QMainWindow):
             self._current_state == ConnectionState.CONNECTED, busy
         )
         self.readiness_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
+        self.vehicle_info_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
+        self.monitoring_page.set_adapter_connected(
             self._current_state == ConnectionState.CONNECTED, busy
         )
         self.terminal_page.set_connected(self._current_state == ConnectionState.CONNECTED, busy)

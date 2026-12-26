@@ -2,7 +2,7 @@
 
 Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapters using **Python 3** and **PySide6**.
 
-> **Current Stage:** Phase 4 — **DTC Diagnostics, Readiness & SQLite Database** (built on Phases 1–3, `v0.1.0`)
+> **Current Stage:** Phase 5 — **Advanced Diagnostics** (built on Phases 1–4, `v0.1.0`)
 >
 > Vehicle compatibility is **not** guaranteed universally. Actual diagnostic support depends on the vehicle's ECU, model year, OBD-II protocol, ELM327 hardware, firmware version, and supported diagnostic services.
 
@@ -53,6 +53,14 @@ Modular desktop vehicle diagnostic software built on **ELM327** USB-serial adapt
 - **Readiness Monitor decoding** (`obd2/readiness.py`): Mode 01 PID `0101` & `0141` MIL status, DTC count, Spark vs. Compression ignition monitors.
 - **SQLite database & migrations** (`database/connection.py`, `migrations/001_initial.sql`, `repositories.py`): WAL mode, `PRAGMA foreign_keys = ON`, idempotent SQL migrations, 11 core tables (`adapters`, `vehicles`, `ecu_modules`, `diagnostic_sessions`, `dtc_definitions`, `diagnostic_trouble_codes`, `freeze_frames`, `live_data_records`, `scan_results`, `adapter_logs`, `application_settings`), retention pruning, and licensed CSV import for `dtc_definitions`.
 - **GUI pages**: `Trouble Codes` (`gui/dtc_viewer.py`), `Freeze Frame` (`gui/freeze_frame.py`), and `Readiness Monitor` (`gui/readiness.py`).
+
+## Phase 5 Features
+
+- **Mode 05 — O2 Sensor Monitoring** (`obd2/services/mode05.py`): legacy non-CAN support with explicit CAN compatibility notice.
+- **Mode 06 — On-board Monitoring Test Results** (`obd2/services/mode06.py`): OBDMID bitmap discovery, CAN 9-byte record parsing, UAS scaling subset, min/max limits, and Pass / Out of Range status.
+- **Mode 08 — Disabled Safety Guard** (`obd2/services/mode08.py`): documents and enforces why actuation/control commands remain disabled.
+- **Mode 09 — Vehicle Information** (`obd2/services/mode09.py` + `obd2/vin_decoder.py`): VIN (ISO-TP multi-frame + ISO 3779 check digit validation, without speculative make/model guessing), Calibration IDs, CVNs, and ECU names.
+- **GUI pages**: `Vehicle Info` (`gui/vehicle_info.py`) and `On-board Monitoring` (`gui/onboard_monitoring.py`).
 
 ---
 
@@ -182,6 +190,7 @@ OBD_TEST_PORT=/dev/ttyUSB0 OBD_TEST_BAUD=38400 .venv/bin/pytest --run-hardware t
 - [Architecture](docs/architecture.md)
 - [ELM327 AT Commands](docs/elm327_commands.md)
 - [Supported Protocols](docs/supported_protocols.md)
+- [OBD-II Modes](docs/obd2_modes.md)
 - [Test Report](docs/test_report.md)
 - [Known Limitations](docs/known_limitations.md)
 - [Development Roadmap](docs/development_roadmap.md)

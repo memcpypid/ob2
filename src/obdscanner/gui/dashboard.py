@@ -30,7 +30,7 @@ class DashboardPage(QWidget):
 
         header = PageHeader(
             "Dashboard",
-            "Phase 4 — ELM327, Protocols, Live Data, DTCs & Readiness (Read-Only Default)",
+            "Phase 5 — ELM327, Protocols, Live Data, DTCs & Advanced Diagnostics",
         )
         root.addWidget(header)
 
@@ -109,8 +109,10 @@ class DashboardPage(QWidget):
             "0A (Permanent DTC), Readiness Monitors (0101/0141), "
             "confirmed-only Mode 04 Clear DTC, and SQLite database with migrations &amp; honest "
             "'Unknown DTC' fallback.<br><br>"
+            "<b>Phase 5 — Advanced Diagnostics (Implemented):</b> Modes 05 (O2 legacy), "
+            "06 (On-board Monitoring Tests), 09 (VIN with ISO 3779 check, CalID, CVN, ECU Name), "
+            "and documented safety guard disabling Mode 08.<br><br>"
             "<b>Planned Phases (Not Yet Implemented):</b><br>"
-            "• Phase 5: Advanced Diagnostics (Modes 05, 06, 09, ISO-TP)<br>"
             "• Phase 6: Manufacturer-Specific Extensions (plugin architecture)<br><br>"
             "<i>Note: Vehicle compatibility depends on protocol, ECU, model year, ELM327 hardware, "
             "and firmware version. ECU flashing, coding, actuation, and automatic DTC clearing are "

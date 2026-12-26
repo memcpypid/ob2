@@ -30,11 +30,12 @@
 - Mode 04 (Clear DTC) strictly gated by explicit user confirmation dialog explaining readiness reset effects.
 - GUI pages: `Trouble Codes`, `Freeze Frame`, and `Readiness Monitor`.
 
-## Phase 5 — Advanced Diagnostics
-- Mode 05 (O2 sensor monitoring, protocol-dependent).
-- Mode 06 (On-board monitoring test results).
-- Mode 09 (Vehicle Information: VIN, Calibration ID, CVN, ECU name) with multi-frame ISO-TP parsing.
-- Mode 08 remains disabled/documented for safety.
+## Phase 5 — Advanced Diagnostics (Completed — Unit & GUI Tested)
+- Mode 05 (O2 sensor monitoring, legacy non-CAN with explicit CAN notice).
+- Mode 06 (On-board monitoring test results, CAN 9-byte parsing + UAS scaling).
+- Mode 09 (Vehicle Information: VIN with ISO 3779 check digit, Calibration ID, CVN, ECU name via ISO-TP).
+- Mode 08 explicitly guarded and documented as disabled for safety.
+- GUI pages: `Vehicle Info` and `On-board Monitoring`.
 
 ## Phase 6 — Manufacturer-Specific Extensions
 - Plugin interface and registry under `src/obdscanner/manufacturers/`.

@@ -1,4 +1,4 @@
-# Test Report — Phases 1–4
+# Test Report — Phases 1–5
 
 **Date:** 2026-12-27  
 **Environment:** Linux, Python 3.10.12, `.venv`  
@@ -14,20 +14,23 @@ Command executed:
 
 | Suite | Passed | Failed | Skipped | Duration |
 |---|---:|---:|---:|---:|
-| Unit Tests (`tests/unit/`) | 122 | 0 | 0 | — |
+| Unit Tests (`tests/unit/`) | 128 | 0 | 0 | — |
 | Hardware Integration (`tests/integration/`) | 2 | 0 | 0 | — |
-| **Total** | **124** | **0** | **0** | **2.59 s** |
+| **Total** | **130** | **0** | **0** | **2.55 s** |
 
-New Phase 4 unit test coverage (16 new tests):
-- `test_dtc_and_modes.py` (13 tests): SAE J2012 DTC pair decoding (`P`/`C`/`B`/`U`, `P1xxx`, `0000` padding), category classification, CAN count-byte & legacy K-line payload parsing, Modes 03/07/0A with known lookup & `Unknown DTC` fallback, Mode 04 refusing execution without `user_confirmed=True`, Mode 02 Freeze Frame snapshot decoding, Readiness Spark & Compression decoding, and `0101`+`0141` merging.
-- `test_database.py` (3 tests): idempotent migrations with `PRAGMA foreign_keys = ON` and all 11 core tables, empty default DTC repo + licensed CSV import + upsert, diagnostic session/DTC/freeze-frame/scan persistence, and `live_data_records` retention pruning.
+New Phase 5 unit test coverage (`test_advanced_modes.py`, 6 tests):
+- ISO 3779 VIN validation (valid check digit, mismatch warning, invalid charset/length).
+- Mode 05 explicit CAN protocol rejection + legacy ISO 9141-2 parsing.
+- Mode 06 CAN 9-byte parsing (Pass & Out of Range limits) + OBDMID discovery over multi-frame ISO-TP.
+- Mode 08 strictly disabled safety guard.
+- Mode 09 multi-frame ISO-TP VIN, Calibration ID, CVN, and ECU Name parsing & service orchestration.
 
 ## 2. Static Analysis & Code Quality
 
 | Check | Command | Result |
 |---|---|---|
 | Ruff Linter | `.venv/bin/ruff check src tests app.py` | **All checks passed** |
-| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 68 source files** |
+| MyPy (strict) | `.venv/bin/mypy src` | **Success: no issues found in 75 source files** |
 
 ## 3. Physical Hardware Verification
 
@@ -40,7 +43,7 @@ Verified adapter-side:
 
 ## 4. GUI Headless Smoke Test (`QT_QPA_PLATFORM=offscreen`)
 
-- Instantiated `MainWindow(db_manager=DatabaseManager(':memory:'))` with all 11 pages (`dashboard`, `connection`, `ecu_scan`, `live_data`, `dtc`, `freeze_frame`, `readiness`, `terminal`, `logs`, `settings`, `about`).
+- Instantiated `MainWindow(db_manager=DatabaseManager(':memory:'))` with all 13 pages (`dashboard`, `connection`, `vehicle_info`, `ecu_scan`, `live_data`, `dtc`, `freeze_frame`, `readiness`, `monitoring`, `terminal`, `logs`, `settings`, `about`).
 - Switched Light ↔ Dark themes across theme-aware pages.
-- Populated `TroubleCodesPage`, `FreezeFramePage`, and `ReadinessPage` with realistic records and closed cleanly via thread-safe `BlockingQueuedConnection` disconnect + DB close.
+- Populated `VehicleInfoPage` and `OnboardMonitoringPage` (Mode 06 + Mode 05 CAN notice) and closed cleanly.
 - Result: **PASSED**.

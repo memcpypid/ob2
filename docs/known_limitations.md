@@ -1,9 +1,9 @@
-# Known Limitations (Phases 1–4)
+# Known Limitations (Phases 1–5)
 
-1. **Pending Diagnostic Phases:** Modes 05 (O2 monitoring), 06 (On-board monitoring tests), and 09 (Vehicle Info: VIN, CalID, CVN, ECU name) belong to Phase 5. Manufacturer-specific plugins belong to Phase 6. Reports/history browser and PyInstaller packaging belong to Phase 7.
-2. **Empty DTC Dictionary by Default:** To avoid fabricating or distributing unlicensed DTC descriptions, `dtc_definitions` starts empty. Unknown codes are displayed honestly as **`Unknown DTC`**. Users can import a legitimately licensed CSV (`code,description[,category,possible_meaning,diagnostic_notes]`) from the **Trouble Codes** page.
-3. **Physical Hardware Test Without Vehicle Link:** The physical `ELM327 v1.5` USB adapter on `/dev/ttyUSB0` (CH340 `1A86:7523`, 38400 baud) passed adapter-side tests (`ATRV: 0.0V`). Live vehicle ECU testing (12V OBD-II power, `0100`, live PIDs, DTC reads, freeze frame, readiness) has **not** yet been performed; protocol parsers, decoders, and OBD-II services are verified against unit-test fixtures only.
-4. **Clone Firmware Variability:** The tested adapter reports `ELM327 v1.5` and returns `?` for `ATCS`. Some clone adapters omit specific protocols or extended AT commands.
-5. **Cross-Platform Host Testing:** Serial port enumeration uses cross-platform `pyserial`, but physical testing has only been done on Linux (`/dev/ttyUSB0`).
+1. **Pending Phases:** Manufacturer-specific plugin architecture (Phase 6), Diagnostic History/Reports browser, and PyInstaller cross-platform packaging (Phase 7) are not yet implemented.
+2. **Legacy Mode 06 Not Parsed:** CAN ISO 15765-4 9-byte Mode 06 records are parsed with a core UASID scaling subset; legacy non-CAN Mode 06 test IDs vary per OEM and are not parsed. Unknown UASIDs display raw scaled values with `raw(0xXX)` unit labels.
+3. **No Speculative VIN Decoding:** `vin_decoder.py` validates format (17 chars, no `I`/`O`/`Q`) and position-9 ISO 3779 check digit, and splits WMI/VDS/VIS. It intentionally does **not** guess make, model, model year, engine, or transmission without a validated database.
+4. **Empty DTC Dictionary by Default:** Unknown DTC codes display honestly as **`Unknown DTC`** until a legitimately licensed CSV is imported.
+5. **Physical Hardware Test Without Vehicle Link:** The physical `ELM327 v1.5` USB adapter on `/dev/ttyUSB0` (CH340 `1A86:7523`, 38400 baud) passed adapter-side tests (`ATRV: 0.0V`). Live vehicle ECU testing has **not** yet been performed; Modes 01–0A services are verified against unit-test fixtures only.
 6. **GUI Headless Verification:** Visual layout inspection on a live desktop display has not been performed in this environment; GUI checks ran under `QT_QPA_PLATFORM=offscreen`.
-7. **Safety Boundaries:** Mode `04` (Clear DTC) requires explicit confirmation in both UI and `Mode04Service`. Mode `08` (Control/Actuation) is unconditionally blocked.
+7. **Safety Boundaries:** Mode `04` (Clear DTC) requires explicit user confirmation. Mode `08` (Control/Actuation) is unconditionally disabled.

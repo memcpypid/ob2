@@ -21,7 +21,10 @@ from obdscanner.obd2.services.mode01 import Mode01Service
 from obdscanner.obd2.services.mode02 import Mode02Service
 from obdscanner.obd2.services.mode03 import Mode03Service
 from obdscanner.obd2.services.mode04 import Mode04Service
+from obdscanner.obd2.services.mode05 import Mode05Service
+from obdscanner.obd2.services.mode06 import Mode06Service
 from obdscanner.obd2.services.mode07 import Mode07Service
+from obdscanner.obd2.services.mode09 import Mode09Service
 from obdscanner.protocols.base import ECUConnectionState
 from obdscanner.protocols.protocol_manager import ProtocolManager
 from obdscanner.services.live_data_service import AdaptivePollScheduler
@@ -43,6 +46,9 @@ class AdapterWorker(QObject):
     clear_dtcs_completed = Signal(bool, str)
     freeze_frame_completed = Signal(object)  # FreezeFrameSnapshot
     readiness_completed = Signal(list)  # list[ReadinessReport]
+    vehicle_info_completed = Signal(object)  # VehicleInfoReport
+    mode06_completed = Signal(object)  # Mode06Report
+    mode05_completed = Signal(object)  # Mode05Report
     adapter_info_updated = Signal(object)  # AdapterInfo | None
     exchange_recorded = Signal(object)  # RawExchange
     command_completed = Signal(object)  # RawExchange
@@ -378,6 +384,60 @@ class AdapterWorker(QObject):
             self._protocol_manager = proto_mgr
             reports = ReadinessService(proto_mgr).read_readiness()
             self.readiness_completed.emit(reports)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def read_vehicle_info(self) -> None:
+        """Read Mode 09 vehicle information (VIN, CalID, CVN, ECU Name)."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read vehicle info: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Reading Vehicle Information (Mode 09)...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            report = Mode09Service(proto_mgr).read_vehicle_info()
+            self.vehicle_info_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def read_mode06(self) -> None:
+        """Read Mode 06 On-board Monitoring Test Results."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read Mode 06: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Reading On-board Monitoring Tests (Mode 06)...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            report = Mode06Service(proto_mgr).read_monitoring_tests()
+            self.mode06_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def read_mode05(self) -> None:
+        """Read Mode 05 Oxygen Sensor Monitoring (legacy non-CAN protocols)."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read Mode 05: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Reading O2 Sensor Monitoring (Mode 05)...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            report = Mode05Service(proto_mgr).read_o2_monitoring()
+            self.mode05_completed.emit(report)
         except OBDScannerError as exc:
             self.error_occurred.emit(str(exc))
         finally:
