@@ -62,8 +62,9 @@ class TroubleCodesPage(QWidget):
         root.addWidget(
             PageHeader(
                 "Trouble Codes (DTC)",
-                "Read Stored (03), Pending (07), and Permanent (0A) codes with built-in "
-                "standard generic SAE J2012 descriptions, possible causes, and diagnostic notes.",
+                "Read Stored (03), Pending (07), and Permanent (0A) codes. Use the top-bar "
+                "'Target ECU' dropdown to query All ECUs (7DF), ECM (7E0→7E8), or TCM (7E1→7E9). "
+                "BCM/ABS/EPS/SRS require OEM-specific UDS CAN IDs.",
             )
         )
 
@@ -86,6 +87,17 @@ class TroubleCodesPage(QWidget):
         self.filter_combo.addItem("Permanent (Mode 0A)", DTCStatusType.PERMANENT.value)
         self.filter_combo.currentIndexChanged.connect(self._refresh_table)
 
+        self.mfr_combo = QComboBox()
+        self.mfr_combo.addItem("Generic / Auto", "")
+        if self._dtc_repo is not None:
+            for brand in self._dtc_repo.list_manufacturers():
+                self.mfr_combo.addItem(brand, brand)
+        self.mfr_combo.setToolTip(
+            "Select vehicle make to resolve manufacturer-specific P1xxx DTCs "
+            "from the bundled 18,655-code MIT database."
+        )
+        self.mfr_combo.currentIndexChanged.connect(self._on_manufacturer_changed)
+
         btn_import = QPushButton("Import DTC CSV...")
         btn_import.clicked.connect(self._on_import_csv)
 
@@ -97,6 +109,8 @@ class TroubleCodesPage(QWidget):
         bar.addSpacing(8)
         bar.addWidget(QLabel("Filter:"))
         bar.addWidget(self.filter_combo)
+        bar.addWidget(QLabel("Brand DB:"))
+        bar.addWidget(self.mfr_combo)
         bar.addStretch(1)
         bar.addWidget(btn_import)
         bar.addWidget(btn_export)
@@ -274,16 +288,25 @@ class TroubleCodesPage(QWidget):
         else:
             QMessageBox.warning(self, "Clear DTC Failed", message)
 
+    def _on_manufacturer_changed(self) -> None:
+        if self._dtc_repo is not None:
+            self._dtc_repo.set_preferred_manufacturer(str(self.mfr_combo.currentData()))
+        self.refresh_dictionary()
+
     def refresh_dictionary(self) -> None:
         if self._dtc_repo is None:
             self.dict_count_label.setText("Dictionary unavailable")
             self.dict_table.setRowCount(0)
             return
         query = self.search_input.text().strip()
-        total = self._dtc_repo.count_definitions()
-        results = self._dtc_repo.search(query=query, limit=300)
+        local_total = self._dtc_repo.count_definitions()
+        bundled_total = self._dtc_repo.bundled_count()
+        active_mfr = str(self.mfr_combo.currentData()) if hasattr(self, "mfr_combo") else ""
+        results = self._dtc_repo.search(query=query, limit=300, manufacturer=active_mfr)
         self._dict_results = results
-        self.dict_count_label.setText(f"{len(results)} shown / {total} total codes")
+        self.dict_count_label.setText(
+            f"{len(results)} shown | {local_total} local + {bundled_total:,} bundled (MIT)"
+        )
         self.dict_table.setRowCount(len(results))
         for row, d in enumerate(results):
             self.dict_table.setItem(row, 0, QTableWidgetItem(d.code))

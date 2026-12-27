@@ -43,7 +43,7 @@ def test_migrations_are_idempotent_and_foreign_keys_on(tmp_path: Path) -> None:
 
 def test_dtc_repository_empty_by_default_and_csv_import(tmp_path: Path) -> None:
     db = DatabaseManager(":memory:")
-    repo = DTCRepository(db)
+    repo = DTCRepository(db, bundled_db_path=tmp_path / "no_bundled.db")
     assert repo.count_definitions() == 0
     assert repo.lookup("P0301") is None
 

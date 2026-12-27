@@ -21,6 +21,7 @@ class DashboardPage(QWidget):
     """Overview of adapter health, voltage classification, protocol, and roadmap."""
 
     navigate_requested = Signal(str)
+    autoscan_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -62,6 +63,14 @@ class DashboardPage(QWidget):
         btn_connect.setObjectName("PrimaryButton")
         btn_connect.clicked.connect(lambda: self.navigate_requested.emit("connection"))
 
+        self.btn_autoscan = QPushButton("Full Autoscan")
+        self.btn_autoscan.setObjectName("PrimaryButton")
+        self.btn_autoscan.setEnabled(False)
+        self.btn_autoscan.setToolTip(
+            "One-click read-only sweep: Battery, 0100, Mode 09 VIN, Readiness, DTCs, Freeze Frame."
+        )
+        self.btn_autoscan.clicked.connect(self.autoscan_requested.emit)
+
         btn_scan = QPushButton("ECU Scan")
         btn_scan.clicked.connect(lambda: self.navigate_requested.emit("ecu_scan"))
 
@@ -81,6 +90,7 @@ class DashboardPage(QWidget):
         btn_settings.clicked.connect(lambda: self.navigate_requested.emit("settings"))
 
         actions_layout.addWidget(btn_connect)
+        actions_layout.addWidget(self.btn_autoscan)
         actions_layout.addWidget(btn_scan)
         actions_layout.addWidget(btn_live)
         actions_layout.addWidget(btn_dtc)
@@ -129,6 +139,8 @@ class DashboardPage(QWidget):
 
     def update_state(self, state: ConnectionState, detail: str = "") -> None:
         self.card_connection.set_content(state.value.replace("_", " ").title(), detail)
+        if hasattr(self, "btn_autoscan"):
+            self.btn_autoscan.setEnabled(state == ConnectionState.CONNECTED)
         if state == ConnectionState.DISCONNECTED:
             self.card_firmware.set_content("—", "Not connected")
             self.card_protocol.set_content("—", "ATDPN: —")

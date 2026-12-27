@@ -6,6 +6,7 @@ from PySide6.QtCore import QMetaObject, Qt, QThread, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -37,6 +38,7 @@ from obdscanner.gui.onboard_monitoring import OnboardMonitoringPage
 from obdscanner.gui.readiness import ReadinessPage
 from obdscanner.gui.reports import ReportsPage
 from obdscanner.gui.settings import SettingsPage
+from obdscanner.gui.system_tests import SystemTestsPage
 from obdscanner.gui.terminal import TerminalPage
 from obdscanner.gui.themes.theme_manager import get_stylesheet
 from obdscanner.gui.vehicle_info import VehicleInfoPage
@@ -47,6 +49,8 @@ from obdscanner.obd2.freeze_frame import FreezeFrameSnapshot
 from obdscanner.obd2.readiness import ReadinessReport
 from obdscanner.obd2.services.mode09 import VehicleInfoReport
 from obdscanner.protocols.base import ECUConnectionState
+from obdscanner.protocols.ecu_targeting import STANDARD_ECU_TARGETS, ECUTarget
+from obdscanner.services.autoscan_service import FullAutoscanResult
 from obdscanner.services.live_data_service import LiveDataService
 from obdscanner.services.report_service import DiagnosticReportData
 from obdscanner.utils.exceptions import ConfigurationError
@@ -71,6 +75,13 @@ class MainWindow(QMainWindow):
     _sig_read_vehicle_info = Signal()
     _sig_read_mode06 = Signal()
     _sig_read_mode05 = Signal()
+    _sig_set_ecu_target = Signal(object)
+    _sig_battery_test = Signal()
+    _sig_powertrain_check = Signal()
+    _sig_module_scan = Signal(str, str, bool)
+    _sig_autoscan = Signal()
+    _sig_uds_dtcs = Signal(object, int)
+    _sig_uds_did = Signal(object, str)
 
     def __init__(
         self,
@@ -138,6 +149,7 @@ class MainWindow(QMainWindow):
             ("freeze_frame", "Freeze Frame"),
             ("readiness", "Readiness Monitor"),
             ("monitoring", "On-board Monitoring"),
+            ("system_tests", "System Tests"),
             ("terminal", "AT Terminal"),
             ("history", "Diagnostic History"),
             ("reports", "Reports"),
@@ -187,6 +199,20 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(self.badge_protocol)
         top_layout.addWidget(self.badge_voltage)
         top_layout.addStretch(1)
+
+        ecu_lbl = QLabel("Target ECU:")
+        ecu_lbl.setObjectName("CardDetail")
+        self.ecu_target_combo = QComboBox()
+        self.ecu_target_combo.setMinimumWidth(240)
+        for target in STANDARD_ECU_TARGETS:
+            self.ecu_target_combo.addItem(target.label, target)
+        self.ecu_target_combo.setToolTip(
+            "Select target CAN ECU via ATSH/ATCRA (Broadcast 7DF, ECM 7E0→7E8, TCM 7E1→7E9, etc.). "
+            "Note: BCM/ABS/EPS/SRS use OEM-specific UDS CAN IDs."
+        )
+        self.ecu_target_combo.currentIndexChanged.connect(self._on_ecu_target_changed)
+        top_layout.addWidget(ecu_lbl)
+        top_layout.addWidget(self.ecu_target_combo)
         top_layout.addWidget(self.progress)
         right.addWidget(topbar)
 
@@ -201,6 +227,7 @@ class MainWindow(QMainWindow):
         self.freeze_frame_page = FreezeFramePage()
         self.readiness_page = ReadinessPage(theme=self._config.ui.theme)
         self.monitoring_page = OnboardMonitoringPage(theme=self._config.ui.theme)
+        self.system_tests_page = SystemTestsPage(theme=self._config.ui.theme)
         self.terminal_page = TerminalPage(self._session.comm_log)
         self.history_page = DiagnosticHistoryPage(self._history_repo)
         self.reports_page = ReportsPage(self._build_report_data)
@@ -218,6 +245,7 @@ class MainWindow(QMainWindow):
             ("freeze_frame", self.freeze_frame_page),
             ("readiness", self.readiness_page),
             ("monitoring", self.monitoring_page),
+            ("system_tests", self.system_tests_page),
             ("terminal", self.terminal_page),
             ("history", self.history_page),
             ("reports", self.reports_page),
@@ -234,6 +262,7 @@ class MainWindow(QMainWindow):
 
         # Wire page signals
         self.dashboard_page.navigate_requested.connect(self.navigate_to)
+        self.dashboard_page.autoscan_requested.connect(self._sig_autoscan.emit)
         self.connection_page.connect_clicked.connect(self._request_connect)
         self.connection_page.disconnect_clicked.connect(self._sig_disconnect.emit)
         self.connection_page.reinit_clicked.connect(
@@ -259,6 +288,11 @@ class MainWindow(QMainWindow):
         )
         self.monitoring_page.read_mode06_requested.connect(self._sig_read_mode06.emit)
         self.monitoring_page.read_mode05_requested.connect(self._sig_read_mode05.emit)
+        self.system_tests_page.battery_test_requested.connect(self._sig_battery_test.emit)
+        self.system_tests_page.powertrain_check_requested.connect(self._sig_powertrain_check.emit)
+        self.system_tests_page.module_scan_requested.connect(self._sig_module_scan.emit)
+        self.system_tests_page.uds_dtcs_requested.connect(self._sig_uds_dtcs.emit)
+        self.system_tests_page.uds_did_requested.connect(self._sig_uds_did.emit)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.theme_changed.connect(self.apply_theme)
 
@@ -291,6 +325,13 @@ class MainWindow(QMainWindow):
         self._sig_read_vehicle_info.connect(self._worker.read_vehicle_info)
         self._sig_read_mode06.connect(self._worker.read_mode06)
         self._sig_read_mode05.connect(self._worker.read_mode05)
+        self._sig_set_ecu_target.connect(self._worker.set_ecu_target)
+        self._sig_battery_test.connect(self._worker.run_battery_test)
+        self._sig_powertrain_check.connect(self._worker.run_powertrain_check)
+        self._sig_module_scan.connect(self._worker.scan_modules)
+        self._sig_autoscan.connect(self._worker.run_full_autoscan)
+        self._sig_uds_dtcs.connect(self._worker.read_uds_dtcs)
+        self._sig_uds_did.connect(self._worker.read_uds_did)
 
         # Incoming updates
         self._worker.state_changed.connect(self._on_state_changed)
@@ -306,6 +347,13 @@ class MainWindow(QMainWindow):
         self._worker.vehicle_info_completed.connect(self._on_vehicle_info_read)
         self._worker.mode06_completed.connect(self.monitoring_page.set_mode06_report)
         self._worker.mode05_completed.connect(self.monitoring_page.set_mode05_report)
+        self._worker.ecu_target_applied.connect(self._on_ecu_target_applied)
+        self._worker.battery_test_completed.connect(self.system_tests_page.set_battery_report)
+        self._worker.powertrain_check_completed.connect(self.system_tests_page.set_powertrain_report)
+        self._worker.module_scan_completed.connect(self.system_tests_page.set_module_scan_report)
+        self._worker.autoscan_completed.connect(self._on_autoscan_completed)
+        self._worker.uds_dtcs_completed.connect(self.system_tests_page.set_uds_dtc_report)
+        self._worker.uds_did_completed.connect(self.system_tests_page.set_uds_did_result)
         self._worker.adapter_info_updated.connect(self._on_adapter_info_updated)
         self._worker.exchange_recorded.connect(self._on_exchange_recorded)
         self._worker.detection_progress.connect(self.connection_page.show_detection_progress)
@@ -336,6 +384,7 @@ class MainWindow(QMainWindow):
         self.dtc_page.set_theme(self._config.ui.theme)
         self.readiness_page.set_theme(self._config.ui.theme)
         self.monitoring_page.set_theme(self._config.ui.theme)
+        self.system_tests_page.set_theme(self._config.ui.theme)
         next_label = "Light Theme" if self._config.ui.theme == "dark" else "Dark Theme"
         self.btn_theme_toggle.setText(f"Switch to {next_label}")
 
@@ -374,6 +423,7 @@ class MainWindow(QMainWindow):
         self.readiness_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.vehicle_info_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.monitoring_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
+        self.system_tests_page.set_adapter_connected(state == ConnectionState.CONNECTED, self._busy)
         self.terminal_page.set_connected(state == ConnectionState.CONNECTED, self._busy)
         if state != ConnectionState.CONNECTED:
             self.badge_ecu.set_status("ECU: Unknown", "neutral")
@@ -462,6 +512,9 @@ class MainWindow(QMainWindow):
         self.monitoring_page.set_adapter_connected(
             self._current_state == ConnectionState.CONNECTED, busy
         )
+        self.system_tests_page.set_adapter_connected(
+            self._current_state == ConnectionState.CONNECTED, busy
+        )
         self.terminal_page.set_connected(self._current_state == ConnectionState.CONNECTED, busy)
         if message:
             self.statusBar().showMessage(message)
@@ -482,6 +535,42 @@ class MainWindow(QMainWindow):
             save_config(self._config)
         except ConfigurationError as exc:
             self.statusBar().showMessage(f"Warning: could not persist settings: {exc}")
+
+    def _on_ecu_target_changed(self) -> None:
+        target = self.ecu_target_combo.currentData()
+        if isinstance(target, ECUTarget):
+            self._sig_set_ecu_target.emit(target)
+
+    def _on_ecu_target_applied(self, target: object, warnings: list[str]) -> None:
+        if isinstance(target, ECUTarget):
+            if warnings:
+                self.statusBar().showMessage(
+                    f"Target ECU {target.label} warning: {'; '.join(warnings)}"
+                )
+            else:
+                self.statusBar().showMessage(f"Target ECU set to: {target.label}")
+
+    def _on_autoscan_completed(self, result: object) -> None:
+        if not isinstance(result, FullAutoscanResult):
+            return
+        if result.battery_report is not None:
+            self.system_tests_page.set_battery_report(result.battery_report)
+        if result.discovery is not None:
+            self._on_ecu_scan_completed(result.discovery, result.supported_pids)
+        if result.vehicle_info is not None:
+            self._on_vehicle_info_read(result.vehicle_info)
+        if result.readiness_reports:
+            self._on_readiness_read(result.readiness_reports)
+        self._on_dtcs_read(result.dtcs)
+        if result.freeze_frame is not None:
+            self._on_freeze_frame_read(result.freeze_frame)
+        if result.warnings:
+            self.dtc_page.set_warnings(result.warnings)
+        self.reports_page.refresh_preview()
+        self.navigate_to("reports")
+        self.statusBar().showMessage(
+            f"Full Autoscan complete — {len(result.dtcs)} DTC(s) found. Report ready."
+        )
 
     def _on_dtcs_read(self, records: list[DTCRecord]) -> None:
         self._last_dtcs = list(records)

@@ -26,8 +26,18 @@ from obdscanner.obd2.services.mode06 import Mode06Service
 from obdscanner.obd2.services.mode07 import Mode07Service
 from obdscanner.obd2.services.mode09 import Mode09Service
 from obdscanner.protocols.base import ECUConnectionState
+from obdscanner.protocols.ecu_targeting import (
+    STANDARD_ECU_TARGETS,
+    ECUTarget,
+    apply_ecu_target,
+    build_custom_ecu_target,
+)
+from obdscanner.protocols.module_scanner import ModuleScanner
 from obdscanner.protocols.protocol_manager import ProtocolManager
+from obdscanner.protocols.uds import UDSClient
+from obdscanner.services.autoscan_service import AutoscanService
 from obdscanner.services.live_data_service import AdaptivePollScheduler
+from obdscanner.services.system_test_service import SystemTestService
 from obdscanner.utils.exceptions import OBDScannerError, SerialDisconnectedError
 from obdscanner.utils.logger import get_logger
 
@@ -50,6 +60,13 @@ class AdapterWorker(QObject):
     vehicle_info_completed = Signal(object)  # VehicleInfoReport
     mode06_completed = Signal(object)  # Mode06Report
     mode05_completed = Signal(object)  # Mode05Report
+    ecu_target_applied = Signal(object, list)  # ECUTarget, warnings
+    battery_test_completed = Signal(object)  # BatteryTestReport
+    powertrain_check_completed = Signal(object)  # PowertrainCheckReport
+    module_scan_completed = Signal(object)  # ModuleScanReport
+    autoscan_completed = Signal(object)  # FullAutoscanResult
+    uds_dtcs_completed = Signal(object)  # UDSDTCReport
+    uds_did_completed = Signal(object)  # UDSDIDResult
     adapter_info_updated = Signal(object)  # AdapterInfo | None
     exchange_recorded = Signal(object)  # RawExchange
     command_completed = Signal(object)  # RawExchange
@@ -71,6 +88,7 @@ class AdapterWorker(QObject):
         self._session_id: int | None = None
         self._client: ELM327Client | None = None
         self._protocol_manager: ProtocolManager | None = None
+        self._active_target: ECUTarget = STANDARD_ECU_TARGETS[0]
         self._poll_timer = QTimer(self)
         self._poll_timer.setSingleShot(True)
         self._poll_timer.timeout.connect(self._poll_next_pid)
@@ -452,6 +470,155 @@ class AdapterWorker(QObject):
             self._protocol_manager = proto_mgr
             report = Mode05Service(proto_mgr).read_o2_monitoring()
             self.mode05_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot(object)
+    def set_ecu_target(self, target: ECUTarget) -> None:
+        """Apply ATSH/ATCRA CAN target addressing for subsequent OBD-II requests."""
+        self._active_target = target
+        if self._client is None or not self._client.is_connected:
+            self.ecu_target_applied.emit(target, [])
+            return
+        self.stop_live_polling()
+        try:
+            _ok, warnings = apply_ecu_target(self._client, target)
+            self.ecu_target_applied.emit(target, warnings)
+        except OBDScannerError as exc:
+            self.ecu_target_applied.emit(target, [str(exc)])
+
+    @Slot()
+    def run_battery_test(self) -> None:
+        """Run safe ATRV + Mode 01 0x42 battery & charging health check."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot run battery test: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Running battery & charging voltage test...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            report = SystemTestService(self._client, proto_mgr).run_battery_charging_test()
+            self.battery_test_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def run_powertrain_check(self) -> None:
+        """Run safe read-only fuel trim & sensor plausibility health check."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot run health check: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Running fuel trim & sensor plausibility checks...")
+        try:
+            proto_mgr = self._protocol_manager or ProtocolManager(self._client)
+            self._protocol_manager = proto_mgr
+            report = SystemTestService(self._client, proto_mgr).run_powertrain_health_check()
+            self.powertrain_check_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot(str, str, bool)
+    def scan_modules(self, custom_tx: str, custom_rx: str, use_uds: bool) -> None:
+        """Scan standard OBD-II CAN addresses (7E0–7E7) plus optional custom ID."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot scan modules: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Scanning CAN ECU addresses (7E0–7E7)...")
+        try:
+            extras: list[tuple[str, str, str]] = []
+            if custom_tx.strip():
+                target = build_custom_ecu_target(custom_tx, custom_rx)
+                extras.append((target.tx_header, target.rx_header, target.label))
+            report = ModuleScanner(self._client).scan_standard_obd2_modules(
+                extra_targets=extras or None,
+                use_uds_tester_present=use_uds,
+            )
+            # Re-apply user's selected ECU target after scan finishes
+            if not self._active_target.is_broadcast:
+                apply_ecu_target(self._client, self._active_target)
+            self.module_scan_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot()
+    def run_full_autoscan(self) -> None:
+        """Execute One-Click Full Autoscan across all read-only OBD-II services."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot run Full Autoscan: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, "Starting Full Autoscan...")
+        try:
+            lookup = self._dtc_repo.lookup if self._dtc_repo is not None else None
+            svc = AutoscanService(self._client, lookup=lookup)
+            result = svc.run_full_scan(
+                preferred_protocol="0",
+                progress=lambda msg: self.busy_changed.emit(True, msg),
+            )
+            if self._history_repo is not None and result.dtcs:
+                self._history_repo.save_dtcs(result.dtcs, session_id=self._session_id)
+            if self._history_repo is not None and result.freeze_frame and result.freeze_frame.has_data:
+                self._history_repo.save_freeze_frame(
+                    result.freeze_frame, session_id=self._session_id
+                )
+            self.autoscan_completed.emit(result)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot(object, int)
+    def read_uds_dtcs(self, target: ECUTarget, status_mask: int) -> None:
+        """Run read-only UDS 19 02 ReadDTCInformation on the chosen CAN module."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read UDS DTCs: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, f"Reading UDS 19 02 DTCs from {target.label}...")
+        try:
+            lookup = self._dtc_repo.lookup if self._dtc_repo is not None else None
+            report = UDSClient(self._client).read_dtcs_by_status_mask(
+                target=target,
+                status_mask=status_mask,
+                lookup=lookup,
+                restore_broadcast=True,
+            )
+            if not self._active_target.is_broadcast:
+                apply_ecu_target(self._client, self._active_target)
+            self.uds_dtcs_completed.emit(report)
+        except OBDScannerError as exc:
+            self.error_occurred.emit(str(exc))
+        finally:
+            self.busy_changed.emit(False, "")
+
+    @Slot(object, str)
+    def read_uds_did(self, target: ECUTarget, did_hex: str) -> None:
+        """Run read-only UDS 22 <DID> ReadDataByIdentifier on the chosen CAN module."""
+        if self._client is None or not self._client.is_connected:
+            self.error_occurred.emit("Cannot read UDS DID: adapter is not connected.")
+            return
+        self.stop_live_polling()
+        self.busy_changed.emit(True, f"Reading UDS DID 0x{did_hex} from {target.label}...")
+        try:
+            res = UDSClient(self._client).read_did(
+                target=target,
+                did_hex=did_hex,
+                restore_broadcast=True,
+            )
+            if not self._active_target.is_broadcast:
+                apply_ecu_target(self._client, self._active_target)
+            self.uds_did_completed.emit(res)
         except OBDScannerError as exc:
             self.error_occurred.emit(str(exc))
         finally:
